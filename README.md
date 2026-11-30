@@ -108,6 +108,11 @@ schema-seating.sql Run third — seats, holds, blocks, access requests. Every
 schema-donna.sql   Run fourth, only if Donna is on — her rate-limit counters
 schema-photos.sql  Run any time after schema.sql — the photos table and the
                    public "photos" storage bucket for admin uploads
+schema-analytics.sql
+                   Run any time after schema.sql — visitor counts for the
+                   admin Visitors tab (see "Visitors" at the end)
+api/track.js       POST — records one page view, sent by track.js
+track.js           The visitor counter on every public page (no cookies)
 tests/donna.mjs    Offline tests for Donna's filters and API: node tests/donna.mjs
 tests/donna-live.mjs
                    Red-team run against the real DeepSeek API (needs the key)
@@ -155,7 +160,8 @@ distinguishable from the school's other productions on a bank statement.
 3. Paste the whole of `schema.sql` into **SQL Editor → New query** and run it.
    Then `schema-email.sql`, then `schema-seating.sql`, the same way, in that order
    (and `schema-donna.sql` if you are turning Donna on — Step 3e).
-   Run `schema-photos.sql` too if photos will be uploaded from the admin page.
+   Run `schema-photos.sql` too if photos will be uploaded from the admin page,
+   and `schema-analytics.sql` for the admin Visitors tab.
 4. **Settings → API** — copy the *Project URL* and the *service_role* key.
 
 `schema-seating.sql` also takes away the anon role's right to call the booking
@@ -786,3 +792,29 @@ synthesised by `tools/compose-music.py` — so there is nothing to license. No A
 recordings: the MTI licence covers the live show only, not playing recordings online.
 Settings (file, loop points, volume, or `file: null` to remove the button) are in
 `CONFIG.photoMusic` in `config.js`.
+
+## Visitors
+
+**Admin → Visitors** shows how many people use the site: visitors and page views
+today, by hour for the last 48 hours (for the rush when tickets go on sale) and by
+day, which pages they open, which sites sent them, phone or computer, and how many
+went on from the booking page to a card payment and then paid.
+
+* **Setting it up:** run `schema-analytics.sql` once in the Supabase SQL Editor.
+  Until then the tab says so, and the counter quietly records nothing. Counting
+  starts once it is run; there are no figures from before.
+* **How it counts:** `track.js` on each public page sends one small request to
+  `api/track.js`, which adds a row to `page_views`. Admin and the door scanner are
+  not counted, and neither are search-engine robots, preview deployments, or
+  browsers that ask not to be tracked (Do Not Track / Global Privacy Control).
+* **Privacy:** no cookies, nothing kept in the browser, no IP addresses stored. A
+  visitor is a keyed hash of the date, IP address and browser, so the same person
+  counts once a day and cannot be followed from one day to the next. That is why a
+  range's "visitors" is the daily counts added up. The hash key is
+  `ANALYTICS_SECRET` if set in Vercel, otherwise the Supabase service key.
+* **Which poster or post works:** add a tag to the link, e.g.
+  `https://<site>/booking.html?utm_source=poster` or `?utm_source=newsletter`.
+  Tagged links get their own list on the tab. Use a different tag for each QR
+  code or post you want to compare.
+* **Card payments** in the funnel include ones the office starts for someone
+  ("Card payment (online)"), because they use the same SumUp checkout.
