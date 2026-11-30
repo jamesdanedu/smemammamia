@@ -98,7 +98,7 @@ const CONFIG = {
        pause — people had already been booking.
        -------------------------------------------------------------------- */
     closedNotice: {
-        heading: 'Tickets on sale after lunch Monday 30-Nov',
+        heading: 'Tickets on sale after lunch Tuesday 1-Dec',
         body: ''
     },
 
