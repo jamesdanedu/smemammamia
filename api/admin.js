@@ -628,6 +628,22 @@ export default async function handler(req, res) {
                 return res.status(200).json({ log: rows });
             }
 
+            /* ---------------- visitors (schema-analytics.sql) ---------------- */
+            case 'analytics': {
+                const days = Math.min(Math.max(parseInt(body.days, 10) || 7, 1), 400);
+                try {
+                    const report = await sbRpc('analytics_report', { p_days: days });
+                    return res.status(200).json(report);
+                } catch (err) {
+                    if (/analytics_report|page_views/.test(err.message) || err.status === 404) {
+                        return res.status(503).json({
+                            error: 'Visitor counting is not set up yet. Run schema-analytics.sql in the Supabase SQL Editor.'
+                        });
+                    }
+                    throw err;
+                }
+            }
+
             case 'run-reconcile': {
                 const result = await runReconcile(siteUrl(req));
                 return res.status(200).json(result);
