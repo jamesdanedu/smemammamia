@@ -140,7 +140,7 @@ const CONFIG = {
            Door and cash sales on the admin Add booking tab are deliberately
            unaffected — staff can still take a booking while the public
            cannot. */
-        bookingOpen: false,         // set false to close sales entirely
+        bookingOpen: true,          // set false to close sales entirely
         showWall: true,             // the message wall
         showGames: true,
         showQuiz: true,

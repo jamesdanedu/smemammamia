@@ -28,7 +28,7 @@ export const SHOW = {
      · /api/verify-payment and the reconciler — anyone who was mid-payment
        when this went on must still be able to finish and be confirmed,
        otherwise we would take the money and never issue the ticket. */
-export const BOOKING_OPEN = false;
+export const BOOKING_OPEN = true;
 
 /* The nights on public sale, as config.js lists them. Only Donna needs these
    on the server; the booking functions take dates from the database.
