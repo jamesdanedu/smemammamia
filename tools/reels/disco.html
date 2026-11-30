@@ -1,0 +1,403 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Disco Ball Drop</title>
+<style>html,body{margin:0;background:#000}canvas{display:block}</style>
+</head><body><canvas id="c"></canvas>
+<script src="common.js"></script>
+<script>
+/* Reel 3 — Disco Ball Drop (22 s, 1080x1920)
+   0–3    crest in a spotlight            3–4    mirror ball drops in
+   4–14   glitter countdown 10 → 1        14     ball smashes
+   14–16  pieces fly together into MAMMA MIA!    16–22  end card            */
+const DUR = 22, T_BALL = 3.0, T_CD = 4.0, T_SMASH = 14.0;
+const BEAT = 0.5;              // 120 bpm, matches music-disco.py
+const BALL_Y = 470, BALL_R = 200;
+const COLS = [PAL.pink, PAL.cyan, PAL.yellow, PAL.purple, PAL.lime];
+
+let ctx, crest, digits = {}, logoPts, shards, confetti, rain, spots, LOGO_S;
+
+async function init() {
+    ctx = setupCanvas();
+    await loadFonts();
+    crest = await loadImage('assets/crest.png');
+
+    for (let n = 10; n >= 1; n--) {
+        digits[n] = samplePoints(W, 900, o => {
+            o.font = '900 640px Fraunces'; o.textAlign = 'center'; o.fillStyle = '#fff';
+            o.fillText(String(n), W / 2, 720);
+        }, 13, n * 77);
+    }
+
+    ctx.font = '900 250px Fraunces';
+    LOGO_S = Math.min(1, 960 / ctx.measureText('MAMMA').width);
+    logoPts = samplePoints(W, H, o => drawWordmark(o, W / 2, 760, LOGO_S, { fill: '#fff', musical: '#fff' }), 8, 5);
+    const r = mulberry32(11);
+    for (const p of logoPts) {                     // where each piece starts: the ball
+        const a = r() * Math.PI * 2, d = Math.sqrt(r()) * BALL_R;
+        p.sx = W / 2 + Math.cos(a) * d; p.sy = BALL_Y + Math.sin(a) * d;
+        const sp = 250 + r() * 650;
+        p.vx = Math.cos(a) * sp; p.vy = Math.sin(a) * sp - 150;
+        p.col = COLS[(r() * COLS.length) | 0]; p.d = r() * 0.35;
+    }
+
+    // Mirror-ball facets frozen at the moment of the smash, to fly apart
+    shards = [];
+    forEachFacet(T_SMASH, W / 2, BALL_Y, BALL_R, (q, cx, cy, b, i) => {
+        const a = Math.atan2(cy - BALL_Y, cx - W / 2), sp = 500 + r() * 1100;
+        shards.push({ q: q.map(([x, y]) => [x - cx, y - cy]), cx, cy, b,
+            vx: Math.cos(a) * sp + (r() - 0.5) * 300, vy: Math.sin(a) * sp - 300 * r(), spin: (r() - 0.5) * 20 });
+    });
+
+    confetti = [];
+    for (let i = 0; i < 520; i++) {
+        const a = r() * Math.PI * 2, sp = 600 + r() * 2200;
+        confetti.push({ vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 900, col: COLS[(r() * 5) | 0],
+            w: 10 + r() * 12, h: 6 + r() * 6, spin: 4 + r() * 10, ph: r() * 6, rot: r() * 6 });
+    }
+    rain = [];
+    for (let i = 0; i < 170; i++) rain.push({ s: 14.6 + r() * 7, x: r() * W, v: 260 + r() * 260,
+        col: COLS[(r() * 5) | 0], w: 10 + r() * 10, h: 6 + r() * 5, spin: 3 + r() * 6, ph: r() * 6, sway: 20 + r() * 50 });
+    spots = [];
+    for (let i = 0; i < 150; i++) spots.push({ th: r() * Math.PI * 2, y: r() * H, s: 4 + r() * 11, ph: r() * 9, tint: r() });
+}
+
+/* ---- mirror ball -------------------------------------------------------- */
+const LAT = 14, LON = 28;
+function spherePt(phi, th, rot) {
+    const t = th + rot, c = Math.cos(phi);
+    return [c * Math.sin(t), Math.sin(phi), c * Math.cos(t)];   // x, y(up), z(toward us)
+}
+function hash(i, j) { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); }
+
+function forEachFacet(t, cx, cy, R, fn) {
+    const rot = t * 0.9;
+    for (let i = 0; i < LAT; i++) {
+        const p0 = -Math.PI / 2 + Math.PI * i / LAT, p1 = -Math.PI / 2 + Math.PI * (i + 1) / LAT;
+        const ring = Math.max(6, Math.round(LON * Math.cos((p0 + p1) / 2)));
+        for (let j = 0; j < ring; j++) {
+            const t0 = Math.PI * 2 * j / ring, t1 = Math.PI * 2 * (j + 1) / ring;
+            const m = spherePt((p0 + p1) / 2, (t0 + t1) / 2, rot);
+            if (m[2] <= 0.05) continue;
+            const g = 0.08;   // grout between tiles
+            const corners = [[p0 + g * (p1 - p0), t0 + g * (t1 - t0)], [p0 + g * (p1 - p0), t1 - g * (t1 - t0)],
+                             [p1 - g * (p1 - p0), t1 - g * (t1 - t0)], [p1 - g * (p1 - p0), t0 + g * (t1 - t0)]]
+                .map(([ph, th]) => { const v = spherePt(ph, th, rot); return [cx + v[0] * R, cy - v[1] * R]; });
+            const light = 0.25 + 0.55 * m[2] + 0.25 * Math.max(0, m[1]);
+            const tw = hash(i, j) * 7 + rot * 1.7;
+            const spark = (tw - Math.floor(tw)) > 0.9 ? 1 : 0;
+            fn(corners, cx + m[0] * R, cy - m[1] * R, Math.min(1, light + spark * 0.8), i * 100 + j, spark);
+        }
+    }
+}
+
+function drawBall(t, cx, cy, R) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(200,200,220,0.5)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(cx, -10); ctx.lineTo(cx, cy - R); ctx.stroke();
+    const g = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.3, R * 0.1, cx, cy, R);
+    g.addColorStop(0, '#3a3a48'); g.addColorStop(1, '#0d0d14');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+    forEachFacet(t, cx, cy, R, (q, mx, my, b, id, spark) => {
+        const tint = hash(id, 3);
+        const v = Math.round(90 + 165 * b);
+        ctx.fillStyle = spark ? '#ffffff'
+            : tint > 0.86 ? `rgba(${v},${Math.round(v * 0.6)},${Math.round(v * 0.8)},1)`
+            : tint > 0.72 ? `rgba(${Math.round(v * 0.6)},${Math.round(v * 0.85)},${v},1)`
+            : `rgb(${v},${v},${Math.min(255, v + 12)})`;
+        ctx.beginPath(); ctx.moveTo(q[0][0], q[0][1]); for (let k = 1; k < 4; k++) ctx.lineTo(q[k][0], q[k][1]); ctx.fill();
+        if (spark) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; star(mx, my, 34, 0.9, '#fff'); ctx.restore(); }
+    });
+    // rim shine
+    const s = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.4, 0, cx - R * 0.35, cy - R * 0.4, R * 0.7);
+    s.addColorStop(0, 'rgba(255,255,255,0.35)'); s.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = s;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+}
+
+function star(x, y, size, a, col) {
+    ctx.save(); ctx.globalAlpha *= a; ctx.fillStyle = col; ctx.translate(x, y);
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+        const r = k % 2 ? size * 0.12 : size, an = k * Math.PI / 4;
+        ctx.lineTo(Math.cos(an) * r, Math.sin(an) * r);
+    }
+    ctx.fill(); ctx.restore();
+}
+
+/* ---- scenery ------------------------------------------------------------ */
+function beatPulse(t) { const f = ((t % BEAT) + BEAT) % BEAT / BEAT; return Math.exp(-f * 6); }
+
+function drawBackground(t) {
+    const g = ctx.createRadialGradient(W / 2, 700, 100, W / 2, 900, 1400);
+    g.addColorStop(0, '#2a1450'); g.addColorStop(0.55, '#120828'); g.addColorStop(1, '#040208');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+
+function drawFloor(t, a) {
+    if (a <= 0) return;
+    const top = 1690, bot = H + 10, rows = 5, cols = 8;
+    const beat = Math.floor((t - T_CD) / BEAT), pulse = beatPulse(t);
+    ctx.save(); ctx.globalAlpha = a;
+    for (let r = 0; r < rows; r++) {
+        const y0 = lerp(top, bot, Math.pow(r / rows, 1.5)), y1 = lerp(top, bot, Math.pow((r + 1) / rows, 1.5));
+        const hw0 = lerp(420, 900, (y0 - top) / (bot - top)), hw1 = lerp(420, 900, (y1 - top) / (bot - top));
+        for (let c = 0; c < cols; c++) {
+            const xa = W / 2 - hw0 + 2 * hw0 * c / cols, xb = W / 2 - hw0 + 2 * hw0 * (c + 1) / cols;
+            const xc = W / 2 - hw1 + 2 * hw1 * (c + 1) / cols, xd = W / 2 - hw1 + 2 * hw1 * c / cols;
+            const h = hash(r * 9 + c, beat);
+            const lit = t > T_CD && h > 0.5;
+            ctx.fillStyle = lit ? COLS[(h * 50 | 0) % 5] : '#1a1030';
+            ctx.globalAlpha = a * (lit ? 0.35 + 0.55 * pulse : 0.9);
+            ctx.beginPath(); ctx.moveTo(xa + 3, y0 + 2); ctx.lineTo(xb - 3, y0 + 2); ctx.lineTo(xc - 3, y1 - 2); ctx.lineTo(xd + 3, y1 - 2); ctx.fill();
+        }
+    }
+    ctx.restore();
+    const fade = ctx.createLinearGradient(0, top - 40, 0, top + 120);
+    fade.addColorStop(0, 'rgba(6,3,14,1)'); fade.addColorStop(1, 'rgba(6,3,14,0)');
+    ctx.fillStyle = fade; ctx.fillRect(0, top - 40, W, 160);
+}
+
+function drawBeams(t, ox, oy, a, n = 9) {
+    if (a <= 0) return;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const amp = a * (0.6 + 0.4 * beatPulse(t));
+    for (let i = 0; i < n; i++) {
+        const dir = i % 2 ? 1 : -1;
+        const an = i * (Math.PI * 2 / n) + dir * t * (0.5 + 0.1 * i) + 0.3;
+        const col = COLS[i % 5], len = 2600, w = 0.07;
+        const g = ctx.createRadialGradient(ox, oy, 0, ox, oy, len);
+        g.addColorStop(0, col + 'aa'); g.addColorStop(0.35, col + '33'); g.addColorStop(1, col + '00');
+        ctx.globalAlpha = amp * 0.55; ctx.fillStyle = g;
+        ctx.beginPath(); ctx.moveTo(ox, oy);
+        ctx.lineTo(ox + Math.cos(an - w) * len, oy + Math.sin(an - w) * len);
+        ctx.lineTo(ox + Math.cos(an + w) * len, oy + Math.sin(an + w) * len); ctx.fill();
+    }
+    ctx.restore();
+}
+
+function drawSpots(t, a) {
+    if (a <= 0) return;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (const s of spots) {
+        const x = (((s.th + t * 0.9) / (Math.PI * 2)) % 1) * (W + 200) - 100;
+        const tw = 0.5 + 0.5 * Math.sin(t * 5 + s.ph);
+        ctx.globalAlpha = a * 0.55 * tw;
+        ctx.fillStyle = s.tint > 0.8 ? PAL.pinkSoft : s.tint > 0.6 ? PAL.cyanSoft : '#fff';
+        ctx.beginPath(); ctx.ellipse(x, s.y, s.s * 1.3, s.s, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+}
+
+/* ---- intro: crest in a spotlight --------------------------------------- */
+function drawIntro(t) {
+    if (t > 3.8) return;
+    const on = easeOut(prog(t, 0.1, 0.9)) * (1 - prog(t, 3.0, 3.6));
+    ctx.save();
+    const g = ctx.createLinearGradient(0, 0, 0, 1300);
+    g.addColorStop(0, 'rgba(255,240,210,0.30)'); g.addColorStop(1, 'rgba(255,240,210,0.05)');
+    ctx.globalAlpha = on; ctx.fillStyle = g; ctx.globalCompositeOperation = 'lighter';
+    ctx.beginPath(); ctx.moveTo(470, -20); ctx.lineTo(610, -20); ctx.lineTo(900, 1290); ctx.lineTo(180, 1290); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(540, 1290, 360, 60, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,240,210,0.10)'; ctx.fill();
+    // dust in the beam
+    const r = mulberry32(3);
+    for (let i = 0; i < 60; i++) {
+        const y = (r() * 1300 + t * (20 + r() * 30)) % 1300, k = y / 1300;
+        const x = lerp(540, 540 + (r() - 0.5) * 2 * lerp(70, 360, k), 1) + Math.sin(t + i) * 8;
+        ctx.globalAlpha = on * 0.5 * r(); ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(x, y, 1.5 + r() * 2, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+
+    const ca = easeOut(prog(t, 0.5, 1.5)) * (1 - prog(t, 3.0, 3.5));
+    const cs = lerp(0.85, 1, easeOutBack(prog(t, 0.5, 1.6))) + 0.15 * easeIn(prog(t, 3.0, 3.5));
+    const cw = 470 * cs, ch = cw * crest.height / crest.width;
+    ctx.save(); ctx.globalAlpha = ca;
+    ctx.shadowColor = 'rgba(255,220,150,0.6)'; ctx.shadowBlur = 60;
+    ctx.drawImage(crest, 540 - cw / 2, 820 - ch / 2, cw, ch);
+    ctx.restore();
+    // a glint crossing the crest
+    const gk = prog(t, 1.6, 2.3);
+    if (gk > 0 && gk < 1) { ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        star(lerp(380, 700, gk), lerp(700, 940, gk), 90, Math.sin(gk * Math.PI), '#fff'); ctx.restore(); }
+
+    const ta = (k) => easeOut(prog(t, k, k + 0.6)) * (1 - prog(t, 3.0, 3.4));
+    text(ctx, "ST MARY'S SECONDARY SCHOOL", 540, 1135, { font: '700 40px Karla', spacing: 7, fill: '#ffe2a8', alpha: ta(1.3) });
+    text(ctx, 'EDENDERRY', 540, 1235, { font: '900 104px Fraunces', spacing: 2, fill: '#fff', alpha: ta(1.5) });
+    text(ctx, 'proudly presents…', 540, 1320, { font: '400 50px Fraunces', fill: PAL.pinkSoft, alpha: ta(1.9) });
+}
+
+/* ---- countdown ---------------------------------------------------------- */
+function drawCountdown(t) {
+    if (t < T_CD || t >= T_SMASH) return;
+    const n = 10 - Math.floor(t - T_CD), p = (t - T_CD) % 1;
+    const pts = digits[n], col = COLS[(10 - n) % 5];
+    const ox = 0, oy = 630, ccx = 540, ccy = 630 + 500;
+    const bx = W / 2 + Math.sin(t * 1.3) * 6, by = BALL_Y;
+
+    // shock ring on the hit
+    const rk = prog(p, 0, 0.45);
+    if (rk < 1) {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = col; ctx.globalAlpha = (1 - rk) * 0.7; ctx.lineWidth = 18 * (1 - rk) + 2;
+        ctx.beginPath(); ctx.arc(ccx, ccy, 80 + 650 * easeOut(rk), 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    }
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const exitK = n === 1 ? 0 : prog(p, 0.86, 1);
+    for (const d of pts) {
+        const ek = easeOutBack(prog(p, d.r * 0.1, d.r * 0.1 + 0.26));
+        let x = lerp(bx + (d.r2 - 0.5) * 300, ox + d.x, ek), y = lerp(by + (d.r3 - 0.5) * 200, oy + d.y, ek);
+        if (exitK > 0) {
+            const a = Math.atan2(y - ccy, x - ccx) + (d.r - 0.5);
+            x += Math.cos(a) * exitK * exitK * 700; y += Math.sin(a) * exitK * exitK * 700;
+        }
+        const tw = 0.6 + 0.4 * Math.sin(t * 9 + d.r * 40);
+        const alpha = Math.min(1, ek * 1.2) * (1 - exitK);
+        ctx.globalAlpha = alpha * 0.18; ctx.fillStyle = col;
+        ctx.beginPath(); ctx.arc(x, y, 15, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = alpha * tw; ctx.fillStyle = d.r2 > 0.75 ? '#fff' : col;
+        ctx.beginPath(); ctx.arc(x, y, 5.5 + 1.5 * tw, 0, Math.PI * 2); ctx.fill();
+        if (d.r3 > 0.985) star(x, y, 26 * tw, alpha, '#fff');
+    }
+    ctx.restore();
+    const ca = prog(t, T_CD, T_CD + 0.6) * (1 - prog(t, 13.6, 14));
+    text(ctx, "ST MARY'S EDENDERRY  ·  THE COUNTDOWN IS ON", 540, 1600, { font: '700 32px Karla', spacing: 5, fill: '#ffe2a8', alpha: ca * 0.9 });
+}
+
+/* ---- the smash, and everything after ----------------------------------- */
+function drawShards(t) {
+    const k = t - T_SMASH;
+    if (k < 0 || k > 1.6) return;
+    ctx.save();
+    for (const s of shards) {
+        const x = s.cx + s.vx * k, y = s.cy + s.vy * k + 1800 * k * k;
+        ctx.globalAlpha = 1 - k / 1.6;
+        const v = Math.round(120 + 135 * s.b);
+        ctx.fillStyle = `rgb(${v},${v},${v + 10 > 255 ? 255 : v + 10})`;
+        ctx.save(); ctx.translate(x, y); ctx.rotate(s.spin * k);
+        ctx.beginPath(); s.q.forEach(([qx, qy], i) => i ? ctx.lineTo(qx, qy) : ctx.moveTo(qx, qy)); ctx.fill();
+        ctx.restore();
+    }
+    ctx.restore();
+}
+
+function confettiPiece(x, y, c, tm) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(c.rot + tm * c.spin * 0.3);
+    ctx.scale(1, Math.cos(tm * c.spin + c.ph));
+    ctx.fillStyle = c.col; ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h); ctx.restore();
+}
+
+function drawConfetti(t) {
+    const k = t - T_SMASH;
+    if (k < 0) return;
+    const drag = 2.2, g = 900;
+    for (const c of confetti) {
+        const e = (1 - Math.exp(-drag * k)) / drag;
+        const x = W / 2 + c.vx * e + Math.sin(k * 3 + c.ph) * 30;
+        const y = BALL_Y + c.vy * e + g * k / drag - g * e / drag;
+        if (y > H + 40) continue;
+        confettiPiece(x, y, c, k);
+    }
+    for (const c of rain) {
+        const tm = t - c.s; if (tm < 0) continue;
+        const y = -30 + tm * c.v; if (y > H + 40) continue;
+        confettiPiece(c.x + Math.sin(tm * 2 + c.ph) * c.sway, y, c, tm);
+    }
+}
+
+function drawLogo(t) {
+    if (t < T_SMASH) return;
+    const crisp = easeOut(prog(t, 15.7, 16.3));
+    if (crisp < 1) {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        for (const p of logoPts) {
+            const bk = easeOut(prog(t, T_SMASH, T_SMASH + 0.6));
+            const bx = p.sx + p.vx * 0.5 * bk, by = p.sy + p.vy * 0.5 * bk;
+            const hk = easeInOut(prog(t, 14.35 + p.d, 15.45 + p.d));
+            const x = lerp(bx, p.x, hk), y = lerp(by, p.y, hk);
+            ctx.globalAlpha = (1 - crisp) * Math.min(1, (t - T_SMASH) * 6);
+            ctx.fillStyle = hk > 0.95 ? '#ffe7a8' : p.col;
+            ctx.beginPath(); ctx.arc(x, y, 4.2, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+    }
+    if (crisp > 0) {
+        ctx.save(); ctx.globalAlpha = crisp;
+        const pop = 1 + 0.06 * Math.sin(prog(t, 15.7, 16.4) * Math.PI);
+        drawWordmark(ctx, W / 2, 760, LOGO_S * pop, { glow: 'rgba(255,120,180,0.65)', musical: PAL.pinkSoft });
+        ctx.restore();
+        // glints across the letters
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        for (let j = 0; j < 40; j++) {
+            const st = 16.0 + j * 0.15, gk = prog(t, st, st + 0.5);
+            if (gk <= 0 || gk >= 1) continue;
+            const p = logoPts[Math.floor(hash(j, 9) * logoPts.length)];
+            star(p.x, p.y, 46, Math.sin(gk * Math.PI), '#fff');
+        }
+        ctx.restore();
+    }
+}
+
+function drawEndCard(t) {
+    if (t < 16) return;
+    const a1 = easeOut(prog(t, 16.1, 16.7));
+    const cw = 150, ch = cw * crest.height / crest.width;
+    ctx.save(); ctx.globalAlpha = a1;
+    ctx.drawImage(crest, 540 - cw / 2, 150 - 30 * (1 - a1), cw, ch); ctx.restore();
+    text(ctx, "ST MARY'S SECONDARY SCHOOL, EDENDERRY", 540, 365 - 20 * (1 - a1), { font: '700 31px Karla', spacing: 4, fill: '#ffe2a8', alpha: a1 });
+    text(ctx, 'presents', 540, 420 - 20 * (1 - a1), { font: '400 40px Fraunces', fill: '#fff', alpha: a1 * 0.85 });
+
+    const a2 = easeOut(prog(t, 16.5, 17.1));
+    text(ctx, SHOW.dates, 540, 1250 + 30 * (1 - a2), { font: '800 64px Karla', spacing: 4, fill: '#fff', alpha: a2 });
+
+    const pk = prog(t, 16.9, 17.5);
+    if (pk > 0) {
+        const s = easeOutBack(pk) * (1 + 0.025 * beatPulse(t));
+        const two = !!CTA.line2;
+        const ph = 190, pw = 900, py = 1300;
+        ctx.save(); ctx.translate(540, py + ph / 2); ctx.scale(s, s);
+        const g = ctx.createLinearGradient(-pw / 2, 0, pw / 2, 0);
+        g.addColorStop(0, '#e0457f'); g.addColorStop(1, '#a74ed1');
+        ctx.shadowColor = 'rgba(224,69,127,0.8)'; ctx.shadowBlur = 50;
+        ctx.fillStyle = g; roundRect(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2); ctx.fill();
+        ctx.shadowBlur = 0;
+        text(ctx, CTA.line1, 0, two ? -8 : 20, { font: '800 64px Karla', spacing: 4, fill: '#fff' });
+        if (two) text(ctx, CTA.line2, 0, 58, { font: '700 46px Karla', fill: '#ffe7a8' });
+        ctx.restore();
+    }
+    const a4 = easeOut(prog(t, 17.4, 18.0));
+    text(ctx, SHOW.url, 540, 1610 + 20 * (1 - a4), { font: '800 60px Karla', spacing: 2, fill: PAL.yellow, alpha: a4 });
+}
+
+/* ---- frame -------------------------------------------------------------- */
+function renderFrame(t) {
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    drawBackground(t);
+    drawFloor(t, prog(t, 3.4, 4.2));
+    drawSpots(t, prog(t, 3.9, 4.4) * (1 - prog(t, 13.95, 14.1)));
+    const shake = t > 13.3 && t < T_SMASH ? Math.sin(t * 70) * 16 * prog(t, 13.3, 14) : 0;
+    const drop = easeOutElastic(prog(t, T_BALL, T_BALL + 1.3));
+    const bx = W / 2 + Math.sin(t * 1.3) * 6 + shake, by = lerp(-BALL_R - 40, BALL_Y, drop);
+    drawBeams(t, bx, by, prog(t, 3.8, 4.3) * (1 - prog(t, 13.95, 14.05)));
+    drawBeams(t * 0.7, 80, -60, prog(t, 15.5, 16.5) * 0.7, 4);
+    drawBeams(t * 0.6 + 2, W - 80, -60, prog(t, 15.5, 16.5) * 0.7, 4);
+    drawIntro(t);
+    if (t >= T_BALL && t < T_SMASH) drawBall(t, bx, by, BALL_R);
+    drawCountdown(t);
+    drawShards(t);
+    drawConfetti(t);
+    drawLogo(t);
+    drawEndCard(t);
+    // white-out at the smash
+    const fl = t >= T_SMASH ? 1 - easeOut(prog(t, T_SMASH, T_SMASH + 0.55)) : 0;
+    if (fl > 0) { ctx.fillStyle = `rgba(255,255,255,${fl})`; ctx.fillRect(0, 0, W, H); }
+    // fade in from black / out at the very end
+    const black = 1 - prog(t, 0, 0.3);
+    if (black > 0) { ctx.fillStyle = `rgba(0,0,0,${black})`; ctx.fillRect(0, 0, W, H); }
+}
+
+window.DURATION = DUR;
+window.renderFrame = renderFrame;
+window.ready = init();
+</script>
+</body></html>
