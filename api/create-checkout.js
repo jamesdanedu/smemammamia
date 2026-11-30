@@ -33,7 +33,7 @@ export default async function handler(req, res) {
 
     if (!BOOKING_OPEN) {
         return res.status(503).json({
-            error: 'Tickets on sale after lunch Tuesday 1-Dec.'
+            error: 'Tickets on sale at 11am Tuesday 1-Dec.'
         });
     }
 
