@@ -158,6 +158,8 @@
     cursor: pointer;
     transition: transform 0.16s, background 0.16s, box-shadow 0.16s, border-color 0.16s;
     color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
     -webkit-appearance: none;
 }
 
@@ -459,7 +461,7 @@
 
     /* ================= SOUVENIR MATCH ================= */
     const ICONS = ['⛵', '🏝️', '🍋', '🫒', '🌊', '☀️', '🐬', '💍'];
-    const match = { first: null, lock: false, moves: 0, found: 0 };
+    const match = { first: null, lock: false, moves: 0, found: 0, deck: [] };
 
     $('match-best').textContent = store.get('mm_match_best', '—');
 
@@ -469,12 +471,14 @@
             .sort((a, b) => a.r - b.r)
             .map(o => o.v);
 
-        Object.assign(match, { first: null, lock: false, moves: 0, found: 0 });
+        // Faces live only in JS until a tile is flipped, so nothing can be
+        // revealed by selecting text or inspecting the page.
+        Object.assign(match, { first: null, lock: false, moves: 0, found: 0, deck });
         $('match-moves').textContent = '0';
         $('match-msg').textContent = 'Find all eight pairs.';
 
         $('match-grid').innerHTML = deck
-            .map((v, i) => `<button class="tile" data-i="${i}" data-v="${v}">${v}</button>`)
+            .map((v, i) => `<button class="tile" data-i="${i}" aria-label="Hidden tile"></button>`)
             .join('');
 
         $('match-grid').querySelectorAll('.tile').forEach(t => {
@@ -485,6 +489,8 @@
     function flip(tile) {
         if (match.lock || tile.classList.contains('up') || tile.classList.contains('done')) return;
 
+        tile.textContent = match.deck[tile.dataset.i];
+        tile.removeAttribute('aria-label');
         tile.classList.add('up');
         beep(520, 90);
 
@@ -493,7 +499,7 @@
         match.moves++;
         $('match-moves').textContent = match.moves;
 
-        if (match.first.dataset.v === tile.dataset.v) {
+        if (match.deck[match.first.dataset.i] === match.deck[tile.dataset.i]) {
             match.first.classList.add('done');
             tile.classList.add('done');
             match.first = null;
@@ -516,8 +522,11 @@
             beep(200, 140);
             const first = match.first;
             setTimeout(() => {
-                first.classList.remove('up');
-                tile.classList.remove('up');
+                [first, tile].forEach(t => {
+                    t.classList.remove('up');
+                    t.textContent = '';
+                    t.setAttribute('aria-label', 'Hidden tile');
+                });
                 match.first = null;
                 match.lock = false;
             }, 700);
