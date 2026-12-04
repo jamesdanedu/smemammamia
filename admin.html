@@ -176,6 +176,7 @@ body { padding-top: 0; }
 }
 
 .stat.money .n { color: var(--lime); }
+.stat .n .pct { font-size: 0.95rem; font-weight: 700; color: var(--text-faint); margin-left: 6px; }
 
 .figure { font-variant-numeric: tabular-nums; color: var(--cyan); }
 
@@ -1154,8 +1155,14 @@ import { drawSeatPlan } from './seatplan.js';
     function renderOverview() {
         const s = cache.summary, t = s.totals;
 
+        // same measure as the night cards below: seats on sale that are taken, all nights together
+        const perfs = s.performances || [];
+        const onSale = perfs.reduce((sum, p) => sum + (p.sellable || 0), 0);
+        const taken = perfs.reduce((sum, p) => sum + ((p.sellable || 0) - (p.free || 0)), 0);
+        const soldPct = onSale ? Math.min(100, Math.round(taken / onSale * 100)) : null;
+
         $('stat-tiles').innerHTML = [
-            [t.tickets, 'Tickets issued'],
+            [t.tickets + (soldPct === null ? '' : `<span class="pct" title="${taken} of ${onSale} seats on sale taken">${soldPct}% sold</span>`), 'Tickets issued'],
             [t.bookings, 'Bookings'],
             [CONFIG.money(t.revenue), 'Taken', 'money'],
             [t.onlineTickets, 'Card online'],
