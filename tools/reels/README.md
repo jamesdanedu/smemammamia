@@ -1,11 +1,10 @@
-# Countdown reels
+# Ticket reels
 
-Two 22-second vertical (1080×1920) reels for socials and the ticket-office screen.
+Short vertical (1080×1920) reels, 20–22 seconds each, for socials and the ticket-office screen.
 Each one opens on the school crest and ends on Mamma Mia!
 
 - `disco.html`: **Disco Ball Drop**. A mirror ball drops in and a glitter countdown runs from 10 to 1. Then the ball smashes and the pieces fly together into MAMMA MIA!
 - `flapboard.html`: **Ticket Office Flip-Board**. A crest ticket leads into a split-flap departures board that counts down to Kalokairi. The board flips to MAMMA MIA! / NOW BOARDING. The ticket turns over, tears off its stub and shows the booking QR code.
-
 - `gift.html`: **The perfect Christmas present**. The reel opens close on the crest printed on wrapping paper, then pulls back to a present under the tree. The tag turns over to "To: Mam, From: Me x". The bow comes off, the lid pops, and a Mamma Mia! ticket rises out of the box. It ends with "Give them a night to remember" and "Book before Christmas". Use `?to=Dad`, or any name, to change the tag.
 
 Show details and the call to action are in `common.js` (`SHOW`, `CTA`). Add `?cta=sale` to the page address for "on sale 11am Tue 1 Dec", or `?cta=now` for "on sale now".
