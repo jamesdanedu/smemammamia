@@ -1,0 +1,394 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Christmas Gift</title>
+<style>html,body{margin:0;background:#000}canvas{display:block}</style>
+</head><body><canvas id="c"></canvas>
+<script src="common.js"></script>
+<script src="assets/qrcode.min.js"></script>
+<script src="ticket.js"></script>
+<script>
+/* Reel 5 — The perfect Christmas present (20 s, 1080x1920)
+   0–2.6   close on the St Mary's crest printed on wrapping paper, pull back
+           to a present under the tree
+   3.2–4.6 the gift tag turns over: "To: Mam  From: Me x"
+   6.4–7.4 the ribbon and bow are pulled off        8.0  the lid pops
+   8.3–10.8 a Mamma Mia! ticket rises out of the box, spinning
+   12.3–   end card: Give them a night to remember… book before Christmas
+   ?to=Mam (default) / ?to=Dad / any name for the tag                          */
+const DUR = 20, T_POP = 8.0;
+const TO = new URLSearchParams(location.search).get('to') || 'Mam';
+const GOLD = '#f2c14e', RED = '#c8243a', GREEN = '#1f5c3a';
+const BOX = { x: 260, y: 1010, w: 560, h: 410 }, LID = { x: 240, y: 900, w: 600, h: 115 };
+const FOCUS = { x: 400, y: 1150 };          // a crest on the paper, where the reel opens
+let ctx, crest, wrap, qr, bokeh, snow, burst, lights;
+
+/* ---- set-up ------------------------------------------------------------- */
+async function init() {
+    ctx = setupCanvas();
+    await loadFonts();
+    crest = await loadImage('assets/crest.png');
+    makeTickets();
+    const q = qrcode(0, 'M'); q.addData(SHOW.qrUrl); q.make(); qr = q;
+
+    // wrapping paper: navy with crests and gold stars, drawn at 4x so the opening close-up stays sharp
+    const RES = 4, TILE = 140 * RES;
+    const pc = document.createElement('canvas'); pc.width = pc.height = TILE;
+    const o = pc.getContext('2d');
+    o.fillStyle = '#16305c'; o.fillRect(0, 0, TILE, TILE);
+    const cw = 92 * RES, chh = cw * crest.height / crest.width;
+    const putCrest = (cx, cy) => o.drawImage(crest, cx - cw / 2, cy - chh / 2, cw, chh);
+    putCrest(TILE * 0.25, TILE * 0.25); putCrest(TILE * 0.75, TILE * 0.75);
+    o.fillStyle = GOLD;
+    for (const [sx, sy] of [[0.75, 0.25], [0.25, 0.75]]) {
+        o.save(); o.translate(sx * TILE, sy * TILE); o.beginPath();
+        for (let k = 0; k < 10; k++) { const r = k % 2 ? 9 * RES : 22 * RES, a = -Math.PI / 2 + k * Math.PI / 5; o.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+        o.fill(); o.restore();
+    }
+    wrap = ctx.createPattern(pc, 'repeat');
+    // put one crest exactly on FOCUS (crest centres sit at 0.25 / 0.75 of a 140 px tile)
+    wrap.setTransform(new DOMMatrix().translate(FOCUS.x - 35, FOCUS.y - 35).scale(1 / RES));
+
+    const r = mulberry32(21);
+    bokeh = Array.from({ length: 42 }, () => ({ x: r() * W, y: r() * 1500, s: 18 + r() * 60, a: 0.06 + r() * 0.16,
+        col: [GOLD, '#ff9a6b', '#ff5d7a', '#8fe3a3', '#fff1c9'][(r() * 5) | 0], ph: r() * 6, v: 4 + r() * 10 }));
+    snow = Array.from({ length: 140 }, () => ({ x: r() * W, y: r() * H, s: 2 + r() * 4.5, v: 40 + r() * 70, sway: 10 + r() * 30, ph: r() * 6 }));
+    burst = Array.from({ length: 420 }, () => {
+        const a = -Math.PI / 2 + (r() - 0.5) * 2.4, sp = 700 + r() * 2000;
+        return { vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, col: [GOLD, PAL.pink, PAL.cyan, '#fff', '#fff', PAL.yellow][(r() * 6) | 0],
+            w: 8 + r() * 12, h: 5 + r() * 6, spin: 4 + r() * 10, ph: r() * 6, rot: r() * 6 };
+    });
+    // fairy lights hung in swags across the tree
+    lights = [];
+    for (let row = 0; row < 6; row++) {
+        const y0 = 760 + row * 130, half = 50 + row * 42;
+        for (let k = 0; k <= 7; k++) {
+            const u = k / 7, x = 170 - half + 2 * half * u, y = y0 + Math.sin(u * Math.PI) * 34 + u * 30;
+            lights.push({ x, y, col: [GOLD, '#ff5d7a', '#7ad3ff', '#8fe3a3'][(row + k) % 4], ph: r() * 6 });
+        }
+    }
+}
+
+/* ---- scenery ------------------------------------------------------------ */
+function drawRoom(t) {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#1d0f18'); g.addColorStop(0.55, '#3a1420'); g.addColorStop(0.74, '#2a0f17'); g.addColorStop(0.75, '#3b2216'); g.addColorStop(1, '#1d110b');
+    ctx.fillStyle = g; ctx.fillRect(-W, -H, 3 * W, 3 * H);
+    const glow = ctx.createRadialGradient(540, 1000, 50, 540, 1000, 900);
+    glow.addColorStop(0, 'rgba(255,190,110,0.22)'); glow.addColorStop(1, 'rgba(255,190,110,0)');
+    ctx.fillStyle = glow; ctx.fillRect(-W, -H, 3 * W, 3 * H);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (const b of bokeh) {
+        const y = b.y - t * b.v, x = b.x + Math.sin(t * 0.5 + b.ph) * 12;
+        ctx.globalAlpha = b.a * (0.7 + 0.3 * Math.sin(t * 1.5 + b.ph));
+        const gr = ctx.createRadialGradient(x, y, 0, x, y, b.s);
+        gr.addColorStop(0, b.col); gr.addColorStop(0.7, b.col); gr.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, b.s, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+}
+
+function drawTree(t, dx) {
+    ctx.save(); ctx.translate(dx, 0);
+    const tiers = [[650, 1010, 140], [800, 1170, 200], [950, 1330, 260], [1100, 1470, 310]];
+    for (const [top, bot, half] of tiers) {
+        const g = ctx.createLinearGradient(170 - half, 0, 170 + half, 0);
+        g.addColorStop(0, '#0f3a24'); g.addColorStop(0.6, GREEN); g.addColorStop(1, '#14462c');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(170, top);
+        ctx.quadraticCurveTo(170 + half * 0.5, (top + bot) / 2, 170 + half, bot);
+        ctx.quadraticCurveTo(170, bot + 40, 170 - half, bot);
+        ctx.quadraticCurveTo(170 - half * 0.5, (top + bot) / 2, 170, top); ctx.fill();
+    }
+    ctx.fillStyle = '#4a2c18'; ctx.fillRect(140, 1470, 60, 70);
+    // star
+    ctx.save(); ctx.translate(170, 640); ctx.rotate(Math.sin(t) * 0.05);
+    ctx.shadowColor = GOLD; ctx.shadowBlur = 40 + 15 * Math.sin(t * 3); ctx.fillStyle = GOLD; ctx.beginPath();
+    for (let k = 0; k < 10; k++) { const r = k % 2 ? 20 : 50, a = -Math.PI / 2 + k * Math.PI / 5; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    ctx.fill(); ctx.restore();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const l of lights) {
+        const tw = 0.55 + 0.45 * Math.sin(t * 3 + l.ph);
+        ctx.globalAlpha = 0.25 * tw; ctx.fillStyle = l.col; ctx.beginPath(); ctx.arc(l.x, l.y, 22, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = tw; ctx.beginPath(); ctx.arc(l.x, l.y, 7, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+}
+
+function drawSnow(t, a) {
+    if (a <= 0) return;
+    ctx.save(); ctx.fillStyle = '#fff';
+    for (const f of snow) {
+        const y = (f.y + t * f.v) % (H + 20) - 10, x = f.x + Math.sin(t * 0.8 + f.ph) * f.sway;
+        ctx.globalAlpha = a * (0.35 + f.s / 9); ctx.beginPath(); ctx.arc(x, y, f.s, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+}
+
+/* ---- the present -------------------------------------------------------- */
+function paperRect(x, y, w, h, shadeTop, shadeBot) {
+    ctx.fillStyle = wrap; ctx.fillRect(x, y, w, h);
+    const g = ctx.createLinearGradient(x, y, x + w, y + h);
+    g.addColorStop(0, `rgba(255,255,255,${shadeTop})`); g.addColorStop(1, `rgba(0,0,0,${shadeBot})`);
+    ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+}
+function ribbonBand(x, y, w, h) {
+    const g = ctx.createLinearGradient(x, y, x + w, y);
+    g.addColorStop(0, '#8e1a2c'); g.addColorStop(0.15, RED); g.addColorStop(0.5, '#e8475c'); g.addColorStop(0.85, RED); g.addColorStop(1, '#8e1a2c');
+    ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = GOLD; ctx.fillRect(x + 6, y, 3, h); ctx.fillRect(x + w - 9, y, 3, h);
+}
+function ribbonBandH(x, y, w, h) {
+    const g = ctx.createLinearGradient(x, y, x, y + h);
+    g.addColorStop(0, '#8e1a2c'); g.addColorStop(0.5, '#e8475c'); g.addColorStop(1, '#8e1a2c');
+    ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = GOLD; ctx.fillRect(x, y + 6, w, 3); ctx.fillRect(x, y + h - 9, w, 3);
+}
+
+function drawBoxBody(t, dy) {
+    const { x, y, w, h } = BOX;
+    ctx.save(); ctx.translate(0, dy);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(540, y + h + 8, 360, 34, 0, 0, Math.PI * 2); ctx.fill();
+    paperRect(x, y, w, h, 0.06, 0.35);
+    const pull = easeIn(prog(t, 6.4, 7.2));
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    ribbonBand(505, y - pull * (h + 40), 70, h);                     // pulled up and away
+    ribbonBandH(x - pull * (w + 80), y + 250, w, 70);                // pulled out to the left
+    ctx.restore();
+    // light spilling from the seam just before the pop
+    const leak = prog(t, 7.4, T_POP) * (t < T_POP + 0.6 ? 1 : 0);
+    if (leak > 0) {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const lg = ctx.createLinearGradient(0, y - 30, 0, y + 30);
+        lg.addColorStop(0, 'rgba(255,220,140,0)'); lg.addColorStop(0.5, `rgba(255,220,140,${leak})`); lg.addColorStop(1, 'rgba(255,220,140,0)');
+        ctx.fillStyle = lg; ctx.fillRect(x - 20, y - 30, w + 40, 60); ctx.restore();
+    }
+    ctx.restore();
+}
+
+function drawLid(t, dy) {
+    let { x, y, w, h } = LID, rot = 0, ox = 0, oy = 0;
+    const k = t - T_POP;
+    if (k > 0) { ox = 520 * k; oy = -2600 * k + 1500 * k * k; rot = 1.3 * k; if (k > 1.2) return; }
+    const shake = t > 7.4 && t < T_POP ? Math.sin(t * 80) * 7 * prog(t, 7.4, T_POP) : 0;
+    ctx.save(); ctx.translate(540 + ox + shake, y + h / 2 + oy + dy); ctx.rotate(rot); ctx.translate(-540, -(y + h / 2));
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(x + 6, y + h, w - 12, 14);
+    paperRect(x, y, w, h, 0.12, 0.25);
+    const pull = easeIn(prog(t, 6.4, 7.2));
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    ribbonBand(505, y - pull * (h + 300), 70, h);
+    ctx.restore();
+    ctx.restore();
+}
+
+function drawBow(t) {
+    const k = easeIn(prog(t, 6.4, 7.1));
+    if (k >= 1) return;
+    const cx = 540, cy = LID.y + 4 - k * 260;
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(k * 1.4 + Math.sin(t * 2) * 0.02); ctx.scale(1 - k * 0.6, 1 - k * 0.6);
+    ctx.globalAlpha = 1 - k;
+    const loop = (side) => {
+        ctx.save(); ctx.scale(side, 1); ctx.rotate(-0.35);
+        const g = ctx.createRadialGradient(70, -10, 10, 80, 0, 120);
+        g.addColorStop(0, '#f05a6e'); g.addColorStop(1, '#8e1a2c');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(85, 0, 95, 58, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(60,0,10,0.55)'; ctx.beginPath(); ctx.ellipse(80, 4, 52, 24, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+    };
+    const tail = (side) => {
+        ctx.save(); ctx.scale(side, 1); ctx.fillStyle = RED;
+        ctx.beginPath(); ctx.moveTo(8, 10); ctx.quadraticCurveTo(60, 70, 70 + Math.sin(t * 2.2) * 6, 150);
+        ctx.lineTo(40, 135); ctx.lineTo(28, 158); ctx.quadraticCurveTo(30, 80, -8, 14); ctx.fill(); ctx.restore();
+    };
+    tail(1); tail(-1); loop(1); loop(-1);
+    ctx.fillStyle = '#e8475c'; ctx.beginPath(); ctx.ellipse(0, 0, 34, 30, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.beginPath(); ctx.ellipse(-8, -10, 14, 8, -0.4, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+}
+
+function drawTag(t) {
+    const k = easeIn(prog(t, 6.4, 7.1));
+    if (k >= 1) return;
+    const sway = 0.2 + Math.sin(t * 1.8) * 0.06 + (t > 3.2 && t < 4.8 ? Math.sin((t - 3.2) * 9) * 0.1 * (1 - prog(t, 3.2, 4.8)) : 0);
+    const ax = 560 + k * 200, ay = LID.y + 10 - k * 400;            // tied to the bow knot
+    const tx = 700, ty = 1010;
+    ctx.save(); ctx.globalAlpha = 1 - k;
+    ctx.strokeStyle = GOLD; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.quadraticCurveTo((ax + tx) / 2, ay + 60, tx - 4 + k * 200, ty - 60 - k * 400); ctx.stroke();
+    ctx.translate(tx + k * 200, ty - k * 400); ctx.rotate(sway);
+    const flip = prog(t, 3.3, 4.1), sx = Math.cos(flip * Math.PI);
+    ctx.scale(Math.max(0.02, Math.abs(sx)), 1);
+    ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 8;
+    ctx.fillStyle = '#f8f1e1';
+    ctx.beginPath(); ctx.moveTo(-26, -70); ctx.lineTo(26, -70); ctx.lineTo(120, -30); ctx.lineTo(120, 190); ctx.lineTo(-120, 190); ctx.lineTo(-120, -30); ctx.closePath(); ctx.fill();
+    ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    ctx.strokeStyle = RED; ctx.lineWidth = 3; ctx.setLineDash([8, 6]);
+    ctx.beginPath(); ctx.moveTo(-22, -56); ctx.lineTo(22, -56); ctx.lineTo(106, -22); ctx.lineTo(106, 176); ctx.lineTo(-106, 176); ctx.lineTo(-106, -22); ctx.closePath(); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#7a5b3a'; ctx.beginPath(); ctx.arc(0, -48, 9, 0, Math.PI * 2); ctx.fill();
+    if (sx >= 0) {                                                   // front: holly
+        for (const [hx, ha] of [[-30, -0.6], [30, 0.6]]) {
+            ctx.save(); ctx.translate(hx, 40); ctx.rotate(ha); ctx.fillStyle = GREEN;
+            ctx.beginPath(); ctx.ellipse(0, 0, 46, 20, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        }
+        ctx.fillStyle = RED; for (const [bx, by] of [[0, 24], [-14, 36], [14, 36]]) { ctx.beginPath(); ctx.arc(bx, by, 12, 0, Math.PI * 2); ctx.fill(); }
+        text(ctx, 'Merry', 0, 126, { font: '600 34px Fraunces', fill: RED });
+        text(ctx, 'Christmas', 0, 162, { font: '600 34px Fraunces', fill: RED });
+    } else {                                                         // back: the message
+        text(ctx, 'To: ' + TO, 0, 40, { font: '600 52px Fraunces', fill: PAL.inkDeep });
+        text(ctx, 'From: Me x', 0, 112, { font: '600 40px Fraunces', fill: PAL.pink });
+        ctx.fillStyle = RED; ctx.beginPath();
+        ctx.moveTo(0, 162); ctx.bezierCurveTo(-26, 140, -18, 122, 0, 136); ctx.bezierCurveTo(18, 122, 26, 140, 0, 162); ctx.fill();
+    }
+    ctx.restore();
+}
+
+/* ---- the reveal --------------------------------------------------------- */
+function drawRays(t) {
+    const a = prog(t, T_POP, T_POP + 0.25) * (1 - 0.6 * prog(t, T_POP + 0.6, 10.5)) * (1 - prog(t, 11.2, 12.4));
+    if (a <= 0) return;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const ox = 540, oy = BOX.y + 10;
+    const cols = ['#ffe3a0', '#ffd27a', PAL.pinkSoft, '#ffe3a0', PAL.cyanSoft, '#fff4d6'];
+    for (let i = 0; i < 14; i++) {
+        const an = -Math.PI / 2 + (i - 6.5) * 0.15 + Math.sin(t * 0.8 + i) * 0.05, w = 0.04 + 0.02 * (i % 3), len = 1700;
+        const g = ctx.createRadialGradient(ox, oy, 0, ox, oy, len);
+        g.addColorStop(0, cols[i % 6]); g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = a * 0.35; ctx.fillStyle = g;
+        ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + Math.cos(an - w) * len, oy + Math.sin(an - w) * len);
+        ctx.lineTo(ox + Math.cos(an + w) * len, oy + Math.sin(an + w) * len); ctx.fill();
+    }
+    const g = ctx.createRadialGradient(ox, oy, 0, ox, oy, 380);
+    g.addColorStop(0, 'rgba(255,236,190,0.9)'); g.addColorStop(1, 'rgba(255,236,190,0)');
+    ctx.globalAlpha = a; ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(ox, oy, 380, 140, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+}
+
+function drawBurst(t) {
+    const k = t - T_POP; if (k < 0) return;
+    const drag = 2.0, g = 1100;
+    for (const c of burst) {
+        const e = (1 - Math.exp(-drag * k)) / drag;
+        const x = 540 + c.vx * e + Math.sin(k * 3 + c.ph) * 25, y = BOX.y + c.vy * e + g * k / drag - g * e / drag;
+        if (y > H + 40) continue;
+        ctx.save(); ctx.translate(x, y); ctx.rotate(c.rot + k * c.spin * 0.3); ctx.scale(1, Math.cos(k * c.spin + c.ph));
+        ctx.fillStyle = c.col; ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h); ctx.restore();
+    }
+}
+
+function sparkle(x, y, size, a) {
+    ctx.save(); ctx.globalAlpha *= a; ctx.fillStyle = '#fff'; ctx.translate(x, y); ctx.beginPath();
+    for (let k = 0; k < 8; k++) { const r = k % 2 ? size * 0.12 : size, an = k * Math.PI / 4; ctx.lineTo(Math.cos(an) * r, Math.sin(an) * r); }
+    ctx.fill(); ctx.restore();
+}
+
+function ticketPose(t) {
+    const k = easeOut(prog(t, 8.3, 10.8));
+    const settle = easeInOut(prog(t, 11.4, 12.4));
+    const spin = (1 - k) * 2;                                    // two turns, ending on the show side
+    const c = Math.cos(spin * Math.PI * 2);
+    return {
+        x: 540, y: lerp(lerp(1200, 690, k), 520, settle) + Math.sin(t * 1.6) * 8 * k,
+        s: lerp(lerp(0.3, 0.98, k), 1.0, settle), rot: lerp(0.0, -0.05, k) + Math.sin(t * 1.2) * 0.015,
+        sx: Math.max(0.02, Math.abs(c)), side: c >= 0 ? 'show' : 'crest',
+    };
+}
+
+function drawTicketRise(t) {
+    if (t < 8.3) return;
+    const p = ticketPose(t);
+    // a soft halo behind it
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(p.x, p.y, 50, p.x, p.y, 650 * p.s);
+    g.addColorStop(0, 'rgba(255,214,140,0.45)'); g.addColorStop(1, 'rgba(255,214,140,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, p.y - 700, W, 1400); ctx.restore();
+    drawTicket(p.x, p.y, p.rot, p.s, p.sx, p.side, -1);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (let j = 0; j < 36; j++) {
+        const st = 8.5 + j * 0.3, gk = prog(t, st, st + 0.7);
+        if (gk <= 0 || gk >= 1) continue;
+        const a = hash01(j, 1) * Math.PI * 2, d = 380 + hash01(j, 2) * 160;
+        sparkle(p.x + Math.cos(a) * d * p.s, p.y + Math.sin(a) * d * 0.55 * p.s, 34 + 20 * hash01(j, 3), Math.sin(gk * Math.PI));
+    }
+    ctx.restore();
+}
+function hash01(i, j) { const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); }
+
+/* ---- words -------------------------------------------------------------- */
+function drawCaptions(t) {
+    // opening: the school name under the crest close-up
+    const a0 = easeOut(prog(t, 0.4, 1.0)) * (1 - prog(t, 1.9, 2.4));
+    text(ctx, "ST MARY'S SECONDARY SCHOOL", 540, 1560, { font: '800 40px Karla', spacing: 7, fill: '#fff', alpha: a0 });
+    text(ctx, 'EDENDERRY', 540, 1650, { font: '900 84px Fraunces', fill: GOLD, alpha: a0 });
+
+    const a1 = easeOut(prog(t, 3.4, 4.0)) * (1 - prog(t, 7.6, 8.1));
+    text(ctx, 'Still looking for', 540, 330, { font: '900 82px Fraunces', fill: '#fff', alpha: a1 });
+    text(ctx, 'the perfect present?', 540, 425, { font: '900 82px Fraunces', fill: GOLD, alpha: a1 });
+}
+
+function drawEndCard(t) {
+    if (t < 12.2) return;
+    const a = (s) => easeOut(prog(t, s, s + 0.5));
+    const up = (s) => 24 * (1 - a(s));
+    text(ctx, 'Give them a night', 540, 905 + up(12.3), { font: '900 84px Fraunces', fill: '#fff', alpha: a(12.3) });
+    text(ctx, 'to remember', 540, 995 + up(12.4), { font: '900 84px Fraunces', fill: GOLD, alpha: a(12.4) });
+    text(ctx, 'The perfect stocking filler', 540, 1068 + up(12.7), { font: '600 44px Karla', fill: '#ffd9e4', alpha: a(12.7) });
+    text(ctx, SHOW.dates, 540, 1160 + up(13.0), { font: '800 52px Karla', spacing: 4, fill: '#fff', alpha: a(13.0) });
+
+    const pk = prog(t, 13.3, 13.9);
+    if (pk > 0) {
+        const s = easeOutBack(pk), pw = 760, ph = 104;
+        ctx.save(); ctx.translate(540, 1252); ctx.scale(s, s);
+        ctx.shadowColor = 'rgba(200,36,58,0.7)'; ctx.shadowBlur = 36;
+        const g = ctx.createLinearGradient(-pw / 2, 0, pw / 2, 0);
+        g.addColorStop(0, '#c8243a'); g.addColorStop(1, '#e0457f');
+        ctx.fillStyle = g; roundRect(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2); ctx.fill(); ctx.shadowBlur = 0;
+        text(ctx, 'BOOK BEFORE CHRISTMAS', 0, 18, { font: '800 50px Karla', spacing: 4, fill: '#fff' });
+        ctx.restore();
+    }
+    text(ctx, SHOW.url, 540, 1388 + up(13.7), { font: '800 60px Karla', spacing: 2, fill: GOLD, alpha: a(13.7) });
+
+    const qa = a(14.0);
+    if (qa > 0) {
+        const n = qr.getModuleCount(), size = 250, cell = size / n, x0 = 540 - size / 2, y0 = 1450 + 20 * (1 - qa);
+        ctx.save(); ctx.globalAlpha = qa;
+        ctx.fillStyle = '#fff'; roundRect(ctx, x0 - 22, y0 - 22, size + 44, size + 44, 20); ctx.fill();
+        ctx.fillStyle = '#1d0f18';
+        for (let r = 0; r < n; r++) for (let c = 0; c < n; c++)
+            if (qr.isDark(r, c)) ctx.fillRect(x0 + c * cell, y0 + r * cell, Math.ceil(cell), Math.ceil(cell));
+        ctx.restore();
+        text(ctx, 'SCAN TO BOOK', 540, y0 + size + 82, { font: '800 32px Karla', spacing: 10, fill: '#fff', alpha: qa });
+    }
+}
+
+/* ---- frame -------------------------------------------------------------- */
+function renderFrame(t) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    // camera: opens tight on one crest, pulls back to the whole scene
+    const ck = easeInOut(prog(t, 0.3, 2.8));
+    const s = lerp(4.2, 1, ck), fx = lerp(FOCUS.x, 540, ck), fy = lerp(FOCUS.y, 960, ck);
+    ctx.setTransform(s, 0, 0, s, W / 2 - fx * s, H / 2 - fy * s);
+
+    const away = easeIn(prog(t, 11.0, 12.3));
+    drawRoom(t);
+    drawTree(t, -520 * away);
+    drawRays(t);
+    drawTicketRise(t);                         // behind the box front while it is still inside
+    drawBoxBody(t, 900 * away);
+    drawLid(t, 900 * away);
+    drawBow(t); drawTag(t);
+    drawBurst(t);
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    drawSnow(t, prog(t, 2.0, 3.0));
+    // white flash at the pop
+    const fl = t >= T_POP ? 0.8 * (1 - easeOut(prog(t, T_POP, T_POP + 0.45))) : 0;
+    if (fl > 0) { ctx.fillStyle = `rgba(255,244,220,${fl})`; ctx.fillRect(0, 0, W, H); }
+    drawCaptions(t);
+    drawEndCard(t);
+    const black = 1 - prog(t, 0, 0.3);
+    if (black > 0) { ctx.fillStyle = `rgba(0,0,0,${black})`; ctx.fillRect(0, 0, W, H); }
+}
+
+window.DURATION = DUR;
+window.renderFrame = renderFrame;
+window.ready = init();
+</script>
+</body></html>
