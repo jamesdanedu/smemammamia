@@ -23,6 +23,7 @@ import { sendConfirmationFor, isRealAddress } from './_confirmations.js';
 import { emailConfigured } from './_email.js';
 import { sendAccessEmails } from './_access.js';
 import { siteUrl } from './_show.js';
+import { findPayment } from './_sumup.js';
 
 const MAX_RESCUE = 40;   // per run — keeps us inside the serverless time limit
 const MAX_EMAILS = 25;
@@ -110,7 +111,7 @@ export async function runReconcile(url = '') {
             // 'held', and is old enough that the customer has clearly gone.
             const cutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
             const stale = await sbSelect(
-                'bookings?select=booking_reference,amount,performance_date,quantity,created_at' +
+                'bookings?select=booking_reference,amount,performance_date,quantity,created_at,held_until,payment_method,sumup_checkout_id' +
                 '&status=eq.held&sumup_checkout_id=not.is.null' +
                 `&created_at=lt.${encodeURIComponent(cutoff)}` +
                 `&order=created_at.asc&limit=${MAX_RESCUE}`
@@ -120,16 +121,7 @@ export async function runReconcile(url = '') {
 
             for (const booking of stale) {
                 try {
-                    const response = await fetch(
-                        'https://api.sumup.com/v0.1/checkouts?checkout_reference=' +
-                        encodeURIComponent(booking.booking_reference),
-                        { headers: { Authorization: `Bearer ${SUMUP_API_KEY}` } }
-                    );
-
-                    if (!response.ok) { summary.rescue.errors++; continue; }
-
-                    const checkouts = await response.json();
-                    const paid = Array.isArray(checkouts) ? checkouts.find(c => c.status === 'PAID') : null;
+                    const { paid } = await findPayment(booking);
 
                     if (!paid) {
                         summary.rescue.stillUnpaid++;
@@ -137,7 +129,10 @@ export async function runReconcile(url = '') {
                         // unpaid means abandoned: mark it so it stops taking a
                         // place in this queue, which would otherwise fill with
                         // the same oldest 40 and never reach a real payment.
-                        if (new Date(booking.created_at) < new Date(Date.now() - 2 * 3600 * 1000)) {
+                        // Not a pay-later booking, though: its hold is still
+                        // running, and its seats are being kept on purpose.
+                        const stillHeld = booking.held_until && new Date(booking.held_until) > new Date();
+                        if (!stillHeld && new Date(booking.created_at) < new Date(Date.now() - 2 * 3600 * 1000)) {
                             await sbUpdate('bookings',
                                 `booking_reference=eq.${encodeURIComponent(booking.booking_reference)}&status=eq.held`,
                                 { status: 'expired' }).catch(() => {});

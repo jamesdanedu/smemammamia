@@ -643,6 +643,7 @@ input[type="checkbox"] {
   <section class="panel active" id="panel-overview">
     <div id="email-banner" class="hidden"></div>
     <div id="conflict-banner" class="hidden"></div>
+    <div id="unpaid-banner" class="hidden"></div>
     <div id="requests-banner" class="hidden"></div>
     <div id="access-banner" class="hidden"></div>
     <div class="stats" id="stat-tiles"></div>
@@ -664,6 +665,7 @@ input[type="checkbox"] {
         <option value="confirmed">Confirmed</option>
         <option value="held">Held</option>
         <option value="cancelled">Cancelled</option>
+        <option value="unpaid">Not paid yet</option>
         <option value="conflict">Seat conflicts</option>
       </select></div>
       <div class="field"><select id="filter-email">
@@ -713,7 +715,8 @@ input[type="checkbox"] {
     <p class="dim mt-2" style="font-size:0.82rem">
       A wheelchair space takes the place of two seats with the chairs taken away, and the
       companion sits alongside. <strong>Book seats</strong> opens Add booking with the request
-      filled in — pick the accessible seats being used and it is marked seated.
+      filled in — pick the accessible seats being used and it is marked seated. If they have not
+      paid, choose <strong>Pay later</strong> there: the seats are kept and they are emailed a payment link.
     </p>
   </section>
 
@@ -784,8 +787,8 @@ input[type="checkbox"] {
       <h2 style="font-size:1.05rem;margin-bottom:5px">Add a booking</h2>
       <p class="dim mb-3" style="font-size:0.86rem">
         For tickets sold by staff — cash, a card swipe at the SME office, a card payment online,
-        or complimentary. Pick the seats on the plan — any seat, accessible and blocked included.
-        Every booking gets the same confirmation email as one made on the website.
+        pay later, or complimentary. Pick the seats on the plan — any seat, accessible and blocked included.
+        Every booking gets the same confirmation email as one made on the website, once it is paid.
       </p>
       <div id="add-from-request" class="from-request hidden"></div>
       <div id="add-alert" class="alert hidden"></div>
@@ -827,6 +830,7 @@ input[type="checkbox"] {
             <label class="check-label"><input type="radio" name="add-pay" value="cash" checked> Cash</label>
             <label class="check-label"><input type="radio" name="add-pay" value="card_door"> Card Swipe at SME Office</label>
             <label class="check-label"><input type="radio" name="add-pay" value="card_online"> Card payment (online)</label>
+            <label class="check-label"><input type="radio" name="add-pay" value="pay_later"> Pay later (keep the seats, email a payment link)</label>
             <label class="check-label"><input type="radio" name="add-pay" value="comp"> Complimentary</label>
           </div>
           <div class="hint" id="add-pay-hint"></div>
@@ -1143,7 +1147,10 @@ import { drawSeatPlan } from './seatplan.js';
     const perfLabel = date => CONFIG.getPerformance(date)?.label || date;
     const isComp = b => b.payment_status === 'comp' || b.payment_status === 'refunded';
 
+    const isPayLater = b => b.status === 'held' && b.payment_method === 'pay_later';
+
     function paidWord(b) {
+        if (isPayLater(b)) return `NOT PAID — ${CONFIG.money(b.amount)} owed`;
         if (isComp(b)) return 'Comp';
         if (b.payment_status === 'cash') return 'Cash';
         if (b.payment_method === 'card_door') return 'Card swipe (office)';
@@ -1246,6 +1253,28 @@ import { drawSeatPlan } from './seatplan.js';
             cb.classList.add('hidden');
         }
 
+        /* ---- seats kept for people who have not paid ---- */
+        const owing = s.awaitingPayment || [];
+        const ub = $('unpaid-banner');
+        if (owing.length) {
+            ub.className = 'banner banner-warn';
+            ub.innerHTML = `<span><strong>${owing.length} booking${owing.length === 1 ? '' : 's'} not paid yet</strong> — ` +
+                `${CONFIG.money(owing.reduce((sum, b) => sum + b.amount, 0))} owed. Their seats are kept until they pay or you cancel.<br>` +
+                owing.map(b => `${escapeHtml(b.reference)} · ${escapeHtml(b.name)} · ${perfShort(b.performanceDate)} · ` +
+                    `${escapeHtml(b.seatsLabel)} · ${CONFIG.money(b.amount)} · ` +
+                    (b.linkSentAt ? `link emailed ${new Date(b.linkSentAt).toLocaleDateString('en-IE')}` : '<strong>link not emailed</strong>')).join('<br>') +
+                '</span><button class="mini-btn" id="goto-unpaid">Open these bookings</button>';
+            ub.classList.remove('hidden');
+            $('goto-unpaid').addEventListener('click', () => {
+                ['search', 'filter-night', 'filter-email', 'filter-access'].forEach(id => { $(id).value = ''; });
+                $('filter-status').value = 'unpaid';
+                renderBookings();
+                showTab('bookings');
+            });
+        } else {
+            ub.classList.add('hidden');
+        }
+
         /* ---- open access requests ---- */
         const ar = s.accessRequests || { open: 0 };
         const rb = $('requests-banner');
@@ -1312,6 +1341,7 @@ import { drawSeatPlan } from './seatplan.js';
         return cache.bookings.filter(b => {
             if (night && b.performance_date !== night) return false;
             if (status === 'conflict') { if (!b.seat_conflict) return false; }
+            else if (status === 'unpaid') { if (!isPayLater(b)) return false; }
             else if (status && b.status !== status) return false;
             if (emailState === 'pending' && b.confirmation_sent_at) return false;
             if (emailState === 'sent' && !b.confirmation_sent_at) return false;
@@ -1334,6 +1364,7 @@ import { drawSeatPlan } from './seatplan.js';
             const held = b.status === 'held' && b.held_until && new Date(b.held_until) > new Date();
             const statusTag = b.status === 'confirmed' ? '<span class="tag tag-confirmed">Confirmed</span>'
                 : b.status === 'cancelled' ? '<span class="tag tag-cancelled">Cancelled</span>'
+                : isPayLater(b) ? '<span class="tag tag-held">Not paid yet</span>'
                 : held ? '<span class="tag tag-held">Holding</span>'
                 : '<span class="tag tag-cancelled">Expired</span>';
             const payTag = b.status !== 'confirmed' ? ''
@@ -1371,6 +1402,12 @@ import { drawSeatPlan } from './seatplan.js';
                 <td style="white-space:nowrap">
                   ${b.status === 'confirmed' ? `<button class="mini-btn" data-reseat="${b.booking_reference}">${b.seat_conflict ? 'Reseat' : 'Move'}</button> ` : ''}
                   ${b.status === 'confirmed' ? `<button class="mini-btn" data-resend="${b.booking_reference}">Resend</button> ` : ''}
+                  ${b.status === 'confirmed' && ['cash', 'card_door', 'comp'].includes(b.payment_method) ? `<button class="mini-btn" data-unpaid="${b.booking_reference}">Not paid</button> ` : ''}
+                  ${isPayLater(b) ? `<button class="mini-btn" data-paylink="${b.booking_reference}">Email link</button>
+                  <button class="mini-btn" data-paycopy="${b.booking_reference}">Copy link</button><br>
+                  <button class="mini-btn" data-paid="cash" data-ref="${b.booking_reference}">Paid cash</button>
+                  <button class="mini-btn" data-paid="card_door" data-ref="${b.booking_reference}">Paid card swipe</button>
+                  ` : ''}
                   ${b.status === 'cancelled' ? '' : `<button class="mini-btn" data-cancel="${b.booking_reference}">Cancel</button>`}
                 </td>
             </tr>`;
@@ -1378,6 +1415,8 @@ import { drawSeatPlan } from './seatplan.js';
 
         $('bookings-body').querySelectorAll('[data-reseat]').forEach(btn =>
             btn.addEventListener('click', () => openReseat(btn.dataset.reseat)));
+
+        wirePayLater();
 
         $('bookings-body').querySelectorAll('[data-resend]').forEach(btn => {
             btn.addEventListener('click', async () => {
@@ -1417,6 +1456,54 @@ import { drawSeatPlan } from './seatplan.js';
                 }
                 await loadAll();
             });
+        });
+    }
+
+    /* ---------------- pay later ----------------
+       Seats kept for somebody who has not paid: email or copy their payment
+       link, or record that they paid at the office. "Not paid" turns a booking
+       that was recorded as paid into one of these, seats and all. */
+    const payLink = ref => new URL('pay.html?ref=' + encodeURIComponent(ref), location.href).href;
+
+    async function copyText(text) {
+        try { await navigator.clipboard.writeText(text); }
+        catch (_) { prompt('Copy this link:', text); }
+    }
+
+    function wirePayLater() {
+        const on = (attr, run) => $('bookings-body').querySelectorAll(`[${attr}]`).forEach(btn =>
+            btn.addEventListener('click', async () => {
+                btn.disabled = true;
+                try { await run(btn); }
+                catch (err) { note('dash-alert', err.message); }
+                btn.disabled = false;
+            }));
+
+        on('data-paycopy', async btn => { await copyText(payLink(btn.dataset.paycopy)); btn.textContent = 'Copied ✓'; });
+
+        on('data-paylink', async btn => {
+            const ref = btn.dataset.paylink;
+            const r = await api('payment-link', { bookingRef: ref });
+            if (!r.ok) return note('dash-alert', `Could not email the link for ${ref}: ${r.reason}. Use Copy link instead.`);
+            note('dash-alert', `Payment link emailed for ${ref}.`, 'success');
+            await loadAll();
+        });
+
+        on('data-paid', async btn => {
+            const { ref, paid } = btn.dataset;
+            if (!confirm(`Record ${ref} as paid by ${paid === 'cash' ? 'cash' : 'card swipe at the office'}? Take the money first. Their tickets are emailed straight away.`)) return;
+            const r = await api('mark-paid', { bookingRef: ref, payment: paid });
+            note('dash-alert', `${ref} is paid and confirmed.` + (r.email?.sent ? ' Tickets emailed.' : ''), 'success');
+            await loadAll();
+        });
+
+        on('data-unpaid', async btn => {
+            const ref = btn.dataset.unpaid;
+            if (!confirm(`Mark ${ref} as not paid? It keeps its seats, but its tickets will not scan until it is paid. You can then email a payment link.`)) return;
+            const r = await api('mark-unpaid', { bookingRef: ref });
+            note('dash-alert', `${ref} is now waiting for ${CONFIG.money(r.booking.amount)}. Nothing has been emailed: use Email link when you are ready.`, 'success');
+            $('filter-status').value = 'unpaid';
+            await loadAll();
         });
     }
 
@@ -1489,6 +1576,17 @@ import { drawSeatPlan } from './seatplan.js';
         } catch (err) { note('dash-alert', err.message); }
     }
 
+    /** What became of the booking made from a request, and whether it is paid. */
+    function requestPayment(b) {
+        if (!b) return '';
+        const red = words => `<strong style="color:var(--pink)">${words}</strong>`;
+        if (b.status === 'confirmed') return paidWord(b);
+        if (isPayLater(b)) return red(`Not paid yet (${CONFIG.money(b.amount)})`);
+        if (b.status === 'cancelled') return red('Cancelled: no seats');
+        if (b.status === 'held' && new Date(b.held_until) > new Date()) return red('Paying now');
+        return red('Not paid, hold ran out: no seats kept');
+    }
+
     function renderRequests() {
         const rows = cache.requests;
         $('ar-body').innerHTML = rows.length ? rows.map(r => `
@@ -1503,7 +1601,7 @@ import { drawSeatPlan } from './seatplan.js';
                 <select data-ar-status aria-label="Status of ${escapeHtml(r.reference)}">
                   ${Object.entries(STATUS_WORDS).map(([v, l]) => `<option value="${v}" ${r.status === v ? 'selected' : ''}>${l}</option>`).join('')}
                 </select>
-                ${r.booking_reference ? `<br><span class="faint email-sub">${escapeHtml(r.booking_reference)}</span>` : ''}
+                ${r.booking_reference ? `<br><span class="faint email-sub">${escapeHtml(r.booking_reference)}</span><div style="font-size:0.78rem;line-height:1.35;max-width:130px;white-space:normal">${requestPayment(r.booking)}</div>` : ''}
               </td>
               <td><textarea data-ar-notes aria-label="Staff notes for ${escapeHtml(r.reference)}" placeholder="Who called, what was agreed">${escapeHtml(r.staff_notes || '')}</textarea></td>
               <td style="white-space:nowrap;font-size:0.8rem">
@@ -1560,7 +1658,7 @@ import { drawSeatPlan } from './seatplan.js';
                   <td>${accessSummary(b) ? '♿ ' + escapeHtml(accessSummary(b)) : ''}</td>
                   <td>${escapeHtml(b.booked_by || '')}</td>
                 </tr>`).join('')
-                : '<tr><td colspan="8" class="dim">No confirmed bookings for this night yet.</td></tr>';
+                : '<tr><td colspan="8" class="dim">No bookings for this night yet.</td></tr>';
         } catch (err) {
             note('dash-alert', err.message);
         }
@@ -1789,7 +1887,7 @@ import { drawSeatPlan } from './seatplan.js';
         $('add-picked').textContent = seats.length
             ? `${describeSeats(seats)} — ${CONFIG.ticketWords(seats.length, students, children)}, ${pay === 'comp' ? 'complimentary' : CONFIG.money(price)}`
             : 'No seats picked.';
-        const what = pay === 'card_online' ? 'Hold seats and open card payment' : 'Add booking';
+        const what = pay === 'card_online' ? 'Hold seats and open card payment' : pay === 'pay_later' ? 'Keep seats, pay later' : 'Add booking';
         $('add-btn').textContent = seats.length ? `${what} — ${seats.length} seat${seats.length === 1 ? '' : 's'}` : what;
         $('add-pay-hint').textContent = PAY_HINTS[pay] || '';
     }
@@ -1822,6 +1920,8 @@ import { drawSeatPlan } from './seatplan.js';
         card_door: 'Take the payment on the card machine at the SME office first — this only records it. Confirmed straight away.',
         card_online: 'Holds the seats for 30 minutes and opens a SumUp card payment, the same as the website. ' +
                      'The customer pays on this computer or from a link on their phone; the booking confirms when SumUp has the money.',
+        pay_later: 'Keeps the seats until the night and emails a link to pay by card. The tickets are sent once it is paid. ' +
+                   'Without an email address you get a link to copy. If they pay at the office instead, record it on the Bookings tab.',
         comp: 'No money taken. Confirmed straight away.'
     };
 
@@ -1899,6 +1999,10 @@ import { drawSeatPlan } from './seatplan.js';
             if (result.pending) {
                 note('add-alert', '');
                 showPending(result);
+            } else if (result.payLater) {
+                note('add-alert',
+                     `Seats kept — reference ${booking.booking_reference}. Seats: ${seatsLabel}. ${CONFIG.money(booking.amount)} to pay. ` +
+                     (email?.sent ? 'Payment link emailed.' : `Payment link not emailed (${email?.skipped || email?.error}). Send them this: ${payLink(booking.booking_reference)}`), 'success');
             } else {
                 note('add-alert',
                      `Added — reference ${booking.booking_reference}. Seats: ${seatsLabel}.` +

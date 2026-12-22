@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Pay for your seats — Mamma Mia! | St Mary's Edenderry</title>
+<meta name="description" content="Pay for seats reserved for you at Mamma Mia! at St Mary's Secondary School, Edenderry.">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..900&family=Karla:wght@400..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="theme.css">
+<style>
+.wrap { max-width: 620px; margin: 0 auto; padding: 50px 20px 70px; }
+
+.ref-box {
+    text-align: center;
+    padding: 22px;
+    margin: 22px 0;
+    border-radius: var(--radius);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow);
+}
+
+.ref-label {
+    font-family: var(--font-body);
+    font-weight: 700;
+    font-size: 0.7rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+}
+
+.ref-value {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: clamp(1.6rem, 7vw, 2.3rem);
+    color: var(--cyan);
+    letter-spacing: 0.06em;
+    margin-top: 6px;
+}
+
+.detail-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.detail-row:last-child { border-bottom: none; }
+
+.detail-row .k {
+    font-family: var(--font-body);
+    font-weight: 600;
+    color: var(--text-dim);
+    font-size: 0.9rem;
+}
+
+.detail-row .v { font-weight: 700; text-align: right; color: var(--text); }
+
+.actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 26px; }
+
+.contact-link { color: var(--cyan); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+
+.licence {
+    font-size: 0.76rem;
+    color: var(--text-faint);
+    max-width: 620px;
+    margin: 16px auto 0;
+    line-height: 1.6;
+}
+
+@media (max-width: 720px) {
+    .contact-link { display: inline-block; padding: 12px 4px; margin: -12px -4px; }
+}
+</style>
+</head>
+<body>
+
+<nav class="navbar">
+  <div class="nav-container">
+    <a href="index.html" class="nav-logo">
+      <img src="schoollogo.png" alt="St Mary's Edenderry" class="nav-logo-img" onerror="this.style.display='none'">
+      <span class="nav-logo-text">Mamma Mia!</span>
+    </a>
+    <div class="nav-links">
+      <a href="about.html" class="nav-link">About</a>
+      <a href="cast.html" class="nav-link">Cast</a>
+      <a href="photos.html" class="nav-link">Photos</a>
+      <a href="games.html" class="nav-link">Games</a>
+      <a href="quiz.html" class="nav-link">Quiz</a>
+      <a href="wall.html" class="nav-link">Wall</a>
+      <a href="booking.html" class="nav-link book-btn">Book Now</a>
+    </div>
+  </div>
+</nav>
+
+<main class="wrap">
+
+  <div id="loading" class="card text-center">
+    <div class="spinner"></div>
+    <p class="dim mt-2">Finding your booking…</p>
+  </div>
+
+  <!-- seats kept, money owed -->
+  <div id="due" class="hidden">
+    <div class="text-center">
+      <h1 class="section-title" style="margin-bottom:6px"><span class="neon-cyan">Your seats are reserved</span></h1>
+      <p class="dim">Pay by card to get your tickets.</p>
+    </div>
+    <div class="ref-box">
+      <div class="ref-label">To pay</div>
+      <div class="ref-value" id="amount">—</div>
+    </div>
+    <div class="card">
+      <div class="detail-row"><span class="k">Name</span><span class="v" id="d-name">—</span></div>
+      <div class="detail-row"><span class="k">Performance</span><span class="v" id="d-night">—</span></div>
+      <div class="detail-row"><span class="k">Tickets</span><span class="v" id="d-qty">—</span></div>
+      <div class="detail-row"><span class="k">Your seats</span><span class="v" id="d-seats">—</span></div>
+      <div class="detail-row"><span class="k">Reference</span><span class="v" id="d-ref">—</span></div>
+    </div>
+    <div id="pay-error" class="alert alert-error hidden mt-2" role="alert"></div>
+    <div class="actions"><button type="button" class="btn btn-primary" id="pay-btn">Pay now</button></div>
+    <p class="text-center faint mt-3" style="font-size:0.85rem">
+      You pay on SumUp's secure page. Something wrong with the booking?
+      <a id="contact-link" href="contact.html" class="contact-link">Contact us</a>
+    </p>
+  </div>
+
+  <!-- cancelled, unknown, or no reference -->
+  <div id="problem" class="hidden">
+    <div class="card text-center">
+      <h1 class="section-title" style="font-size:1.5rem;margin-bottom:10px"><span class="neon-pink">Nothing to pay here</span></h1>
+      <p class="dim" id="problem-text"></p>
+      <div class="actions"><a id="contact-link-2" href="contact.html" class="btn btn-primary">Contact us</a></div>
+    </div>
+  </div>
+
+</main>
+
+<footer class="footer">
+  <div class="footer-brand" id="footer-brand"></div>
+  <div id="footer-line"></div>
+  <div class="mt-1"><a href="index.html">Home</a> · <a href="about.html">About</a> · <a href="wall.html">Wall</a> · <a href="contact.html">Contact</a></div>
+  <p class="licence">
+    <em>Mamma Mia!</em> is presented through special arrangement with Music Theatre International (MTI).
+    All authorized performance materials are also supplied by MTI. 423 West 55th Street, New York, NY 10019.
+    <br>The videotaping or other video or audio recording of this production is strictly prohibited.
+  </p>
+</footer>
+
+<script src="prices.js"></script>
+<script src="config.js"></script>
+<script src="track.js" defer></script>
+<script>
+(function () {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    $('footer-brand').textContent = CONFIG.show.title + ' · ' + CONFIG.show.year;
+    $('footer-line').textContent = CONFIG.show.school;
+
+    const ref = (new URLSearchParams(location.search).get('ref') || '').trim().toUpperCase();
+    ['contact-link', 'contact-link-2'].forEach(id => {
+        $(id).href = 'contact.html?topic=booking' + (ref ? '&ref=' + encodeURIComponent(ref) : '');
+    });
+
+    function show(which) {
+        ['loading', 'due', 'problem'].forEach(id => $(id).classList.toggle('hidden', id !== which));
+    }
+    function problem(text) { $('problem-text').textContent = text; show('problem'); }
+
+    async function ask(extra) {
+        const res = await fetch(CONFIG.api.payBooking, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ bookingRef: ref, ...extra })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again in a minute.');
+        return data;
+    }
+
+    // Paid already: the success page checks it and shows the tickets.
+    const toTickets = () => location.replace('success.html?ref=' + encodeURIComponent(ref));
+    const CLOSED = 'This booking is not waiting for a payment any more. If you were expecting to pay, contact us and quote ' + ref + '.';
+
+    async function load() {
+        try {
+            const data = await ask();
+            if (data.state === 'confirmed') return toTickets();
+            if (data.state !== 'open') return problem(CLOSED);
+            const b = data.booking;
+            const perf = CONFIG.getPerformance(b.performanceDate);
+            $('amount').textContent  = CONFIG.money(b.amount);
+            $('d-name').textContent  = b.customerName;
+            $('d-night').textContent = perf ? perf.label : b.performanceDate;
+            $('d-qty').textContent   = CONFIG.ticketWords(b.quantity, b.studentTickets, b.childTickets);
+            $('d-seats').textContent = b.seatsLabel || '—';
+            $('d-ref').textContent   = b.reference;
+            $('pay-btn').textContent = 'Pay ' + CONFIG.money(b.amount) + ' by card';
+            show('due');
+        } catch (err) { problem(err.message); }
+    }
+
+    $('pay-btn').addEventListener('click', async () => {
+        $('pay-btn').disabled = true;
+        $('pay-error').classList.add('hidden');
+        try {
+            const data = await ask({ start: true });
+            if (data.state === 'confirmed') return toTickets();
+            if (data.state !== 'open') return problem(CLOSED);
+            location.href = data.checkoutUrl;
+        } catch (err) {
+            $('pay-error').textContent = err.message;
+            $('pay-error').classList.remove('hidden');
+            $('pay-btn').disabled = false;
+        }
+    });
+    // Coming back with the browser's Back button must not leave it greyed out.
+    window.addEventListener('pageshow', () => { $('pay-btn').disabled = false; });
+
+    load();
+})();
+</script>
+</body>
+</html>

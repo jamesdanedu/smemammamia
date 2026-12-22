@@ -16,19 +16,39 @@ import { ticketWords } from './_show.js';
  * nobody can pay for a checkout that does not exist, so there is nothing to
  * wait for.
  */
-export async function openCheckout({ reference, amount, quantity, students = 0, children = 0, performanceDate, baseUrl }) {
+export async function openCheckout(details) {
+    const { reference } = details;
+    const made = await createCheckout({ ...details, checkoutReference: reference });
+    if (!made.ok) {
+        await giveUp(reference, made.why);
+        return made;
+    }
+
+    await sbUpdate('bookings', `booking_reference=eq.${reference}`, {
+        sumup_checkout_id: made.checkoutId,
+        payment_method: 'sumup'
+    }).catch(e => console.error('could not store checkout id', e));
+
+    return made;
+}
+
+/**
+ * Create the hosted checkout and nothing else: the booking is not touched,
+ * whatever happens. `why` on a failure is a note for staff.
+ */
+export async function createCheckout({ reference, checkoutReference, amount, quantity, students = 0, children = 0, performanceDate, baseUrl }) {
     const SUMUP_API_KEY       = process.env.SUMUP_API_KEY;
     const SUMUP_MERCHANT_CODE = process.env.SUMUP_MERCHANT_CODE;
+    const fail = (status, error, why) => ({ ok: false, status, error, why });
 
     if (!SUMUP_API_KEY || !SUMUP_MERCHANT_CODE) {
         console.error('Missing SumUp credentials');
-        await giveUp(reference, 'SumUp is not configured');
-        return { ok: false, status: 503, error: 'Payment system not configured' };
+        return fail(503, 'Payment system not configured', 'SumUp is not configured');
     }
 
     try {
         const payload = {
-            checkout_reference: reference,
+            checkout_reference: checkoutReference,
             amount,
             currency: 'EUR',
             merchant_code: SUMUP_MERCHANT_CODE,
@@ -56,8 +76,7 @@ export async function openCheckout({ reference, amount, quantity, students = 0, 
 
         if (!response.ok) {
             console.error('SumUp checkout error', response.status, text);
-            await giveUp(reference, 'SumUp checkout could not be created');
-            return { ok: false, status: 502, error: 'Could not start the payment. Please try again.' };
+            return fail(502, 'Could not start the payment. Please try again.', 'SumUp checkout could not be created');
         }
 
         let checkout;
@@ -69,8 +88,7 @@ export async function openCheckout({ reference, amount, quantity, students = 0, 
 
         if (!checkout || !checkout.id) {
             console.error('SumUp returned no checkout id', text);
-            await giveUp(reference, 'SumUp returned no checkout id');
-            return { ok: false, status: 502, error: 'Could not start the payment. Please try again.' };
+            return fail(502, 'Could not start the payment. Please try again.', 'SumUp returned no checkout id');
         }
 
         // The payment page URL only ever comes from SumUp. There is no URL to
@@ -80,22 +98,78 @@ export async function openCheckout({ reference, amount, quantity, students = 0, 
 
         if (!checkoutUrl) {
             console.error('SumUp created a checkout with no hosted_checkout_url', text);
-            await giveUp(reference, 'SumUp returned no hosted checkout URL');
-            return { ok: false, status: 502, error: 'Could not open the payment page. Please try again.' };
+            return fail(502, 'Could not open the payment page. Please try again.', 'SumUp returned no hosted checkout URL');
         }
-
-        await sbUpdate('bookings', `booking_reference=eq.${reference}`, {
-            sumup_checkout_id: checkout.id,
-            payment_method: 'sumup'
-        }).catch(e => console.error('could not store checkout id', e));
 
         return { ok: true, checkoutId: checkout.id, checkoutUrl };
 
     } catch (err) {
         console.error('SumUp checkout threw:', err);
-        await giveUp(reference, 'Checkout creation threw');
-        return { ok: false, status: 500, error: 'Something went wrong starting the payment.' };
+        return fail(500, 'Something went wrong starting the payment.', 'Checkout creation threw');
     }
+}
+
+/** One checkout by its SumUp id. Null if SumUp has no such checkout; throws if it cannot be asked. */
+async function getCheckout(id) {
+    const response = await fetch(`https://api.sumup.com/v0.1/checkouts/${encodeURIComponent(id)}`, {
+        headers: { Authorization: `Bearer ${process.env.SUMUP_API_KEY}` }
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`SumUp answered ${response.status}`);
+    return response.json();
+}
+
+/**
+ * Make sure a checkout can no longer be paid.
+ *   'paid'     too late, it already was
+ *   'closed'   it cannot be paid now
+ *   'unknown'  SumUp could not say, so do not open another or take the money
+ */
+export async function closeCheckout(id) {
+    const settled = c => !c || c.status === 'EXPIRED' ? 'closed' : c.status === 'PAID' ? 'paid' : null;
+    try {
+        const before = settled(await getCheckout(id));
+        if (before) return before;
+
+        const response = await fetch(`https://api.sumup.com/v0.1/checkouts/${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${process.env.SUMUP_API_KEY}` }
+        });
+        if (response.ok) return 'closed';
+
+        // SumUp will not deactivate a checkout that has been processed: it
+        // was paid while we were asking, or the card was declined.
+        const now = await getCheckout(id);
+        return settled(now) || (now.status === 'FAILED' ? 'closed' : 'unknown');
+    } catch (err) {
+        console.error('could not close SumUp checkout', id, err.message);
+        return 'unknown';
+    }
+}
+
+/**
+ * Has this booking been paid online? Throws if SumUp cannot be asked.
+ * Returns { paid: checkout or null, status }.
+ *
+ * An ordinary checkout is found by the booking reference. A pay-later one has
+ * a reference of its own (each visit opens a new checkout), so it is found by
+ * the id on the booking.
+ */
+export async function findPayment(booking) {
+    if (booking.payment_method === 'pay_later') {
+        if (!booking.sumup_checkout_id) return { paid: null, status: 'NOT_FOUND' };
+        const checkout = await getCheckout(booking.sumup_checkout_id);
+        return { paid: checkout?.status === 'PAID' ? checkout : null, status: checkout?.status || 'NOT_FOUND' };
+    }
+
+    const response = await fetch(
+        `https://api.sumup.com/v0.1/checkouts?checkout_reference=${encodeURIComponent(booking.booking_reference)}`,
+        { headers: { Authorization: `Bearer ${process.env.SUMUP_API_KEY}` } }
+    );
+    if (!response.ok) throw new Error(`SumUp answered ${response.status}: ${await response.text()}`);
+    const checkouts = await response.json();
+    const list = Array.isArray(checkouts) ? checkouts : [];
+    return { paid: list.find(c => c.status === 'PAID') || null, status: list[0]?.status || 'NOT_FOUND' };
 }
 
 /**

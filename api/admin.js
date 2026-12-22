@@ -16,7 +16,8 @@ import {
 } from './_email.js';
 import { runReconcile } from './reconcile.js';
 import { parseTicketCode, ticketsFor } from './_tickets.js';
-import { openCheckout, baseUrlFor } from './_sumup.js';
+import { openCheckout, closeCheckout, baseUrlFor } from './_sumup.js';
+import { PAY_LATER, isPayLater, holdEnd, holdMinutes, payUrl, loadBooking, sendPaymentRequest } from './_paylater.js';
 import { siteUrl, SHOW, ENQUIRIES_TO, cleanAccessNeeds, accessLabels, priceFor, cleanStudentCount, cleanCount } from './_show.js';
 import { accessTeamAddresses, sendAccessEmails } from './_access.js';
 import { loadSeatState, countNight, seatRefusal } from './_seats.js';
@@ -36,11 +37,14 @@ const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
                 table, so bookings already stored keep their meaning.)
    card_online  "Card payment (online)": the website opens the same SumUp
                 checkout the public booking page uses. The seats are held,
-                not confirmed, until SumUp says it was paid. */
+                not confirmed, until SumUp says it was paid.
+   pay_later    the seats are kept until the night and the person is emailed
+                a link to pay (see _paylater.js). */
 const STAFF_PAYMENTS = {
     cash:        { status: 'cash', method: 'cash',      free: false },
     card_door:   { status: 'paid', method: 'card_door', free: false },
     card_online: { status: 'unpaid', method: null,      free: false, online: true },
+    pay_later:   { status: 'unpaid', method: PAY_LATER, free: false, later: true },
     comp:        { status: 'comp', method: 'comp',      free: true  }
 };
 
@@ -63,6 +67,20 @@ function seatProblem(err) {
     return refused.kind === 'taken'
         ? `Already taken: ${refused.seats.join(', ')}. Pick again.`
         : `Not on sale: ${refused.seats.join(', ')}.`;
+}
+
+/**
+ * Before staff take the money another way, or cancel, make sure an unpaid
+ * booking's online checkout cannot be paid as well. Null when it is safe to go
+ * on, otherwise the error to show.
+ */
+async function shutOnlinePayment(booking) {
+    if (!booking.sumup_checkout_id) return null;
+    const state = await closeCheckout(booking.sumup_checkout_id);
+    if (state === 'closed') return null;
+    return state === 'paid'
+        ? 'This has just been paid online. Press "Run checks now" on the Overview to confirm it.'
+        : 'SumUp could not be reached to check for an online payment. Try again in a minute.';
 }
 
 /** A cast member's name as the cast_photos key: trimmed, single-spaced, lower case. */
@@ -107,15 +125,19 @@ export default async function handler(req, res) {
 
             /* ---------------- overview ---------------- */
             case 'summary': {
-                const [perfs, bookings, requests] = await Promise.all([
+                const [perfs, bookings, requests, unpaid, linksSent] = await Promise.all([
                     sbSelect('performances?select=key,label,on_sale&order=key.asc'),
                     sbSelectAll('bookings?select=booking_reference,performance_date,quantity,amount,status,' +
                              'payment_status,payment_method,booked_by,customer_name,confirmation_sent_at,' +
                              'last_email_error,seat_conflict,seats_requested,access_needs,access_notes,student_quantity,child_quantity' +
                              '&status=eq.confirmed&order=created_at.asc'),
                     sbSelect('access_requests?select=id,reference,performance_date,name,wheelchair_spaces,' +
-                             'companion_seats,status,team_emailed_at,ack_emailed_at,created_at&order=created_at.asc')
+                             'companion_seats,status,team_emailed_at,ack_emailed_at,created_at&order=created_at.asc'),
+                    sbSelectAll('bookings?select=booking_reference,performance_date,quantity,amount,customer_name,booking_seats(seat_id)' +
+                             `&status=eq.held&payment_method=eq.${PAY_LATER}&order=created_at.asc`),
+                    sbSelectAll('email_log?select=booking_reference,created_at&kind=eq.payment-request&status=eq.sent&order=created_at.asc')
                 ]);
+                const linkSentAt = Object.fromEntries(linksSent.map(l => [l.booking_reference, l.created_at]));
 
                 // Seats per night, one request each (Supabase caps a request at 1,000 rows)
                 const states = await Promise.all(perfs.map(p => loadSeatState(p.key)));
@@ -181,6 +203,15 @@ export default async function handler(req, res) {
                         quantity: b.quantity,
                         wanted: cleanSeats(b.seats_requested || [])
                     })),
+                    // seats kept for somebody who has not paid yet
+                    awaitingPayment: unpaid.map(withSeats).map(b => ({
+                        reference: b.booking_reference,
+                        performanceDate: b.performance_date,
+                        name: b.customer_name,
+                        amount: Number(b.amount),
+                        seatsLabel: b.seatsLabel,
+                        linkSentAt: linkSentAt[b.booking_reference] || null
+                    })),
                     accessRequests: {
                         open: open.length,
                         byStatus: Object.fromEntries(ACCESS_STATUSES.map(s => [s, requests.filter(r => r.status === s).length])),
@@ -219,7 +250,7 @@ export default async function handler(req, res) {
 
                 const [b] = await sbSelect(
                     'bookings?select=id,booking_reference,performance_date,quantity,student_quantity,child_quantity,status,' +
-                    'customer_name,payment_status,access_needs,access_notes,booking_seats(seat_id),booking_students(email,student_name)' +
+                    'customer_name,payment_status,payment_method,amount,access_needs,access_notes,booking_seats(seat_id),booking_students(email,student_name)' +
                     `&booking_reference=eq.${enc(parsed.ref)}&limit=1`
                 );
                 if (!b) return res.status(200).json({ result: 'invalid', message: 'No booking with that reference.' });
@@ -234,6 +265,9 @@ export default async function handler(req, res) {
                     access: [...accessLabels(b.access_needs), b.access_notes].filter(Boolean).join(' · ')
                 };
                 if (!ticket) return res.status(200).json({ ...base, result: 'invalid', message: 'That ticket is not on the booking any more.' });
+                if (isPayLater(b)) {
+                    return res.status(200).json({ ...base, result: 'refused', message: `Not paid yet: €${Number(b.amount).toFixed(2)} is owed on this booking. Send them to the office.` });
+                }
                 if (b.status !== 'confirmed') {
                     return res.status(200).json({ ...base, result: 'refused', message: b.status === 'cancelled' ? 'This booking was cancelled.' : 'This booking was never paid for.' });
                 }
@@ -272,11 +306,13 @@ export default async function handler(req, res) {
             /* ---------------- door list ---------------- */
             case 'door-list': {
                 if (!isDate(body.performanceDate)) return res.status(400).json({ error: 'performanceDate required' });
+                // Pay-later bookings are on the list too: the seats are theirs,
+                // and the door has to know there is money to collect.
                 const rows = await sbSelectAll(
-                    'bookings?select=booking_reference,customer_name,quantity,booked_by,payment_status,payment_method,' +
+                    'bookings?select=booking_reference,customer_name,quantity,amount,status,booked_by,payment_status,payment_method,' +
                     'seat_conflict,access_needs,access_notes,booking_seats(seat_id)' +
                     `&performance_date=eq.${enc(body.performanceDate)}` +
-                    '&status=eq.confirmed&order=customer_name.asc'
+                    `&or=(status.eq.confirmed,and(status.eq.held,payment_method.eq.${PAY_LATER}))&order=customer_name.asc`
                 );
                 return res.status(200).json({ bookings: rows.map(withSeats) });
             }
@@ -331,6 +367,9 @@ export default async function handler(req, res) {
                 const payment = STAFF_PAYMENTS[body.payment] || (body.free ? STAFF_PAYMENTS.comp : STAFF_PAYMENTS.cash);
                 const amount = payment.free ? 0 : priceFor(seats.length, students, children);
                 const reference = newBookingRef();
+                if (payment.later && holdMinutes(body.performanceDate) <= 0) {
+                    return res.status(400).json({ error: 'That night is over, so there is nothing to pay later for.' });
+                }
 
                 let accessRequestId = null;
                 if (body.accessRequestId) {
@@ -357,8 +396,8 @@ export default async function handler(req, res) {
                         p_access_notes:   String(body.accessNotes || '').trim().slice(0, 300),
                         p_restricted:     ACCESSIBLE_IDS,
                         p_staff:          true,
-                        p_confirm:        !payment.online,
-                        p_hold_minutes:   STAFF_ONLINE_HOLD_MINUTES,
+                        p_confirm:        !payment.online && !payment.later,
+                        p_hold_minutes:   payment.later ? holdMinutes(body.performanceDate) : STAFF_ONLINE_HOLD_MINUTES,
                         p_payment_status: payment.status,
                         p_payment_method: payment.method,
                         p_notes:          String(body.notes || '').trim().slice(0, 300),
@@ -398,6 +437,20 @@ export default async function handler(req, res) {
                     });
                 }
 
+                // Pay later: the seats are kept; send the person the link.
+                if (payment.later) {
+                    const url = siteUrl(req);
+                    return res.status(200).json({
+                        booking: row,
+                        seats,
+                        seatsLabel: describeSeats(seats),
+                        payLater: true,
+                        payUrl: payUrl(url, reference),
+                        email: await sendPaymentRequest(
+                            { ...row, booking_seats: seats.map(seat_id => ({ seat_id })) }, { url })
+                    });
+                }
+
                 // Staff bookings get a confirmation too, when an address was given.
                 let emailResult = { sent: false, skipped: 'no email address' };
                 try {
@@ -412,6 +465,72 @@ export default async function handler(req, res) {
                     seatsLabel: describeSeats(seats),
                     email: emailResult
                 });
+            }
+
+            /* ---------------- pay later ----------------
+               payment-link   email the link (again) to somebody who owes
+               mark-paid      they paid at the office: cash or card swipe
+               mark-unpaid    a booking recorded as paid (or complimentary)
+                              that never was. It keeps its seats, and its
+                              tickets stop scanning until it is paid. */
+            case 'payment-link': {
+                const b = await loadBooking(String(body.bookingRef || ''));
+                if (!b) return res.status(404).json({ error: 'Booking not found' });
+                if (!isPayLater(b)) return res.status(409).json({ error: 'That booking is not waiting for a payment.' });
+                const result = await sendPaymentRequest(b, { url: siteUrl(req) });
+                if (!result.sent) return res.status(200).json({ ok: false, reason: result.skipped || result.error });
+                return res.status(200).json({ ok: true });
+            }
+
+            case 'mark-paid': {
+                const how = ['cash', 'card_door'].includes(body.payment) ? STAFF_PAYMENTS[body.payment] : null;
+                if (!how) return res.status(400).json({ error: 'Say how it was paid: cash or card swipe.' });
+                const b = await loadBooking(String(body.bookingRef || ''));
+                if (!b) return res.status(404).json({ error: 'Booking not found' });
+                if (!isPayLater(b)) return res.status(409).json({ error: 'That booking is not waiting for a payment.' });
+
+                const problem = await shutOnlinePayment(b);
+                if (problem) return res.status(409).json({ error: problem });
+
+                // Same checkout as we just shut, or the customer has opened
+                // another in the meantime and might be paying it now.
+                const [row] = await sbUpdate('bookings',
+                    `booking_reference=eq.${enc(b.booking_reference)}&status=eq.held&payment_method=eq.${PAY_LATER}` +
+                    `&sumup_checkout_id=${b.sumup_checkout_id ? `eq.${enc(b.sumup_checkout_id)}` : 'is.null'}`,
+                    { status: 'confirmed', payment_status: how.status, payment_method: how.method, held_until: null });
+                if (!row) return res.status(409).json({ error: 'That booking has just changed. Refresh and look again.' });
+
+                const email = await sendConfirmationFor(b.booking_reference, { url: siteUrl(req) })
+                    .catch(err => ({ sent: false, error: err.message }));
+                return res.status(200).json({ booking: row, email });
+            }
+
+            case 'mark-unpaid': {
+                const b = await loadBooking(String(body.bookingRef || ''));
+                if (!b) return res.status(404).json({ error: 'Booking not found' });
+                if (b.status !== 'confirmed' || !['cash', 'card_door', 'comp'].includes(b.payment_method)) {
+                    return res.status(409).json({ error: 'Only cash, card swipe and complimentary bookings can be marked not paid.' });
+                }
+                if (holdMinutes(b.performance_date) <= 0) {
+                    return res.status(400).json({ error: 'That night is over.' });
+                }
+                const [row] = await sbUpdate('bookings',
+                    `booking_reference=eq.${enc(b.booking_reference)}&status=eq.confirmed&payment_method=eq.${b.payment_method}`,
+                    {
+                        status: 'held',
+                        held_until: holdEnd(b.performance_date).toISOString(),
+                        payment_status: 'unpaid',
+                        payment_method: PAY_LATER,
+                        amount: b.payment_method === 'comp'
+                            ? priceFor(b.quantity, b.student_quantity || 0, b.child_quantity || 0)
+                            : b.amount,
+                        // the confirmation goes again once it really is paid
+                        confirmation_sent_at: null, confirmation_claimed_at: null, confirmation_attempts: 0,
+                        last_email_error: null,
+                        notes: [b.notes, `Was recorded as ${b.payment_method}, marked not paid`].filter(Boolean).join(' | ')
+                    });
+                if (!row) return res.status(409).json({ error: 'That booking has just changed. Refresh and look again.' });
+                return res.status(200).json({ booking: row });
             }
 
             /* ---------------- move a booking to other seats ----------------
@@ -443,9 +562,14 @@ export default async function handler(req, res) {
             case 'cancel': {
                 if (!body.bookingRef) return res.status(400).json({ error: 'bookingRef required' });
                 const [current] = await sbSelect(
-                    `bookings?select=status,payment_method,payment_status&booking_reference=eq.${enc(body.bookingRef)}&limit=1`
+                    `bookings?select=status,payment_method,payment_status,sumup_checkout_id&booking_reference=eq.${enc(body.bookingRef)}&limit=1`
                 );
                 if (!current) return res.status(404).json({ error: 'Booking not found' });
+
+                if (isPayLater(current)) {
+                    const problem = await shutOnlinePayment(current);
+                    if (problem) return res.status(409).json({ error: problem });
+                }
 
                 const paidOnline = current.payment_method === 'sumup' && current.payment_status === 'paid';
                 if (paidOnline && !body.confirmNoRefund) {
@@ -527,6 +651,14 @@ export default async function handler(req, res) {
                 if (body.performanceDate) filters.push(`performance_date=eq.${enc(body.performanceDate)}`);
                 if (ACCESS_STATUSES.includes(body.status)) filters.push(`status=eq.${enc(body.status)}`);
                 const rows = await sbSelect('access_requests?' + filters.join('&'));
+                // Whether each request's booking was ever paid for: 'seated'
+                // only says that somebody booked the seats.
+                const refs = rows.map(r => r.booking_reference).filter(Boolean);
+                const booked = refs.length ? await sbSelect(
+                    'bookings?select=booking_reference,status,payment_status,payment_method,held_until,amount' +
+                    `&booking_reference=in.(${refs.map(enc).join(',')})`) : [];
+                const byRef = Object.fromEntries(booked.map(b => [b.booking_reference, b]));
+                rows.forEach(r => { r.booking = byRef[r.booking_reference] || null; });
                 return res.status(200).json({ requests: rows, team: accessTeamAddresses().map(maskAddress) });
             }
 
