@@ -122,6 +122,7 @@ const CONFIG = {
         checkout:     '/api/create-checkout',
         studentCode:  '/api/student-code',
         verify:       '/api/verify-payment',
+        payBooking:   '/api/pay-booking',
         wall:         '/api/wall',
         photos:       '/api/photos',
         enquiries:    '/api/enquiries',

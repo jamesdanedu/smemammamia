@@ -219,7 +219,7 @@
   <!-- not paid / problem -->
   <div id="problem" class="hidden">
     <div class="card">
-      <h1 class="section-title" style="font-size:1.5rem;margin-bottom:10px"><span class="neon-pink">We couldn't confirm that payment</span></h1>
+      <h1 class="section-title" style="font-size:1.5rem;margin-bottom:10px"><span class="neon-pink" id="problem-title">We couldn't confirm that payment</span></h1>
       <p class="dim mb-2" id="problem-text">
         Your booking reference exists, but SumUp hasn't confirmed the payment yet.
       </p>
@@ -232,7 +232,7 @@
       </div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="retry-btn">Check again</button>
-        <a href="booking.html" class="btn btn-primary">Back to booking</a>
+        <a href="booking.html" class="btn btn-primary" id="book-again">Back to booking</a>
       </div>
       <p class="text-center faint mt-3" style="font-size:0.85rem">
         <a id="contact-link-2" href="contact.html" class="contact-link">Contact us about this payment</a>
@@ -312,6 +312,14 @@
 
             show('problem');
             if (data.error) $('problem-text').textContent = data.error;
+            // Seats kept by the office, still to be paid for: the seats are
+            // safe, so send them to the payment link, not to a new booking.
+            if (data.payLater) {
+                $('problem-title').textContent = 'Not paid yet';
+                $('problem-text').textContent = 'Your seats are reserved, but they have not been paid for yet.';
+                $('book-again').textContent = 'Go to payment';
+                $('book-again').href = 'pay.html?ref=' + encodeURIComponent(ref);
+            }
 
         } catch (err) {
             console.error(err);

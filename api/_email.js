@@ -702,3 +702,55 @@ export function buildAccessRequestAck(r, { performanceLabel } = {}) {
 
     return { to: r.email, subject, text, html, bcc: false };
 }
+
+/** Seats are kept, the money is owed: the link to pay for a pay-later booking. */
+export function buildPaymentRequest(b, { performanceLabel, link } = {}) {
+    const dateLabel = formatPerformanceDate(b.performance_date, performanceLabel);
+    const ref = b.booking_reference;
+    const owed = '€' + Number(b.amount).toFixed(2).replace(/\.00$/, '');
+    const seats = describeSeats(cleanSeats((b.booking_seats || []).map(s => s.seat_id)));
+    const rows = [
+        ['Reference', ref],
+        ['Performance', dateLabel],
+        ['Tickets', ticketWords(b.quantity, b.student_quantity || 0, b.child_quantity || 0)],
+        seats && ['Your seats', seats],
+        ['To pay', owed]
+    ].filter(Boolean);
+    const subject = `Your seats are reserved, please pay — ${SHOW.name} [${ref}]`;
+
+    const text = [
+        `${SHOW.name.toUpperCase()} — ${SHOW.school}`,
+        '',
+        `Hello ${b.customer_name},`,
+        '',
+        `We have reserved your seats. They have not been paid for yet: ${owed} is due.`,
+        '',
+        ...rows.map(([k, v]) => `  ${(k + ':').padEnd(13)} ${v}`),
+        '',
+        `Pay by card here: ${link}`,
+        '',
+        'We will email your tickets as soon as the payment goes through. Tickets',
+        'sent to you before that will not scan at the door until this is paid.',
+        '',
+        `If something is wrong, or you would like to pay another way, reply to this email quoting ${ref}.`,
+        '',
+        SHOW.school,
+        '',
+        ...LICENCE_TEXT
+    ].join('\n');
+
+    const html = simpleHtml({
+        kicker: SHOW.school,
+        heading: 'Your seats are reserved',
+        intro: `Hello ${esc(b.customer_name)},<br><br>We have reserved your seats. They have not been paid for yet:
+                <strong>${esc(owed)}</strong> is due.`,
+        rows,
+        outro: `<a href="${esc(link)}" style="display:inline-block;background:#1b6ca8;color:#ffffff;text-decoration:none;padding:13px 30px;border-radius:3px;font-size:15px;margin:8px 0 16px;">Pay ${esc(owed)} by card</a><br>
+                We will email your tickets as soon as the payment goes through. Tickets sent to you before that
+                will not scan at the door until this is paid.<br><br>
+                If something is wrong, or you would like to pay another way, reply to this email quoting <strong>${esc(ref)}</strong>.`,
+        footer: LICENCE_TEXT.filter(Boolean).map(esc).join(' ')
+    });
+
+    return { to: b.customer_email, subject, text, html, bcc: false };
+}

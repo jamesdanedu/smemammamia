@@ -52,6 +52,7 @@ Three things this site deliberately does:
 index.html         Home — hero, countdown, live availability per night
 about.html         Story, song list, characters, credits
 booking.html       The booking flow (night → seats on the plan → details → SumUp)
+pay.html           Pays for a booking staff made as "pay later" (link in the email)
 success.html       Payment confirmation, booking reference, add-to-calendar
 cast.html          Cast & crew          (content in cast.js)
 photos.html        Gallery + lightbox   (content in photos.js)
@@ -86,6 +87,8 @@ api/availability.js    GET  — aggregate seat counts only, no customer data
 api/seats.js           GET  — which seats are unavailable for a night, and nothing else
 api/access-request.js  POST — "Need accessible seating?": stores it, emails the team
 api/_sumup.js          Opens a SumUp hosted checkout — the website and staff card payments
+api/_paylater.js       Pay later: seats kept, payment link emailed, checkout opened on demand
+api/pay-booking.js     POST — what a pay-later booking owes, and opens its checkout
 api/_students.js       Student tickets: school-email check, code and token hashing
 api/_tickets.js        QR tickets: signed code per ticket, which ticket is whose
 api/student-code.js    POST — emails a student's one code, and checks it when typed in
@@ -114,6 +117,7 @@ schema-analytics.sql
 api/track.js       POST — records one page view, sent by track.js
 track.js           The visitor counter on every public page (no cookies)
 tests/donna.mjs    Offline tests for Donna's filters and API: node tests/donna.mjs
+tests/pay-later.mjs    Offline tests for pay-later bookings: node tests/pay-later.mjs
 tests/donna-live.mjs
                    Red-team run against the real DeepSeek API (needs the key)
 tests/seat-holds.sh
@@ -566,9 +570,10 @@ Things worth knowing:
   An SME Student ticket shows the student's name in yellow, so the door can check it is
   them. Anyone without a phone is still found by name on the admin Door list.
 * **The booking reference is the thread through everything.** `MM-XXXXXX` is the
-  SumUp `checkout_reference`, the database key the reconciler looks up, the subject
+  SumUp `checkout_reference` (with a suffix for pay-later bookings, which are looked
+  up by `sumup_checkout_id`), the database key the reconciler looks up, the subject
   line tag on the confirmation and what the customer quotes at the door.
-* **Holds expire by themselves.** An unpaid hold stops blocking its seats after 15
+* **Holds expire by themselves**, except *Pay later* ones. An unpaid hold stops blocking its seats after 15
   minutes; the next booking for that night sweeps them back on sale.
 * **If somebody took a seat while the customer was deciding,** the booking page is
   told which one, greys it out, keeps the seats that are still free selected, and
@@ -612,7 +617,7 @@ Things worth knowing:
   *Send updated seats* then emails them. *Cancel* is for mistakes — there are no
   refunds, and cancelling something paid online asks you to confirm that.
 * *Add booking* — staff sales on any seat you pick, accessible and blocked included.
-  Four ways to pay:
+  Five ways to pay:
   * **Cash** — confirmed at once.
   * **Card Swipe at SME Office** — a parent pays at school reception on the office
     card machine. The site does not take the payment, it only records it, so take
@@ -624,7 +629,21 @@ Things worth knowing:
     panel watches for the payment and the booking confirms itself (with the
     confirmation email) when SumUp has the money; the reconciler catches it if
     nobody is watching. *Cancel* puts the seats back if they do not pay.
+  * **Pay later** — for an access request (or anyone else) whose seats are agreed
+    before they have paid. The seats are kept until the night, not 30 minutes, and
+    the person is emailed a link to `pay.html`. It keeps working until they pay:
+    each use opens a fresh SumUp checkout after closing the last, so nobody can pay
+    twice. The tickets are emailed when the payment arrives. No email address: copy
+    the link instead.
   * **Complimentary** — €0, confirmed at once.
+
+  Unpaid bookings are listed on the *Overview*, on the *Access requests* row they
+  came from, and on the *Door list* with what is owed. Under *Bookings*, filter by
+  *Not paid yet* to email or copy the link, or record *Paid cash* / *Paid card
+  swipe*. Nothing cancels them automatically: *Cancel* gives the seats back.
+  *Move* only works on paid bookings. If a booking was recorded as cash, card swipe
+  or complimentary but was never paid, *Not paid* turns it into a pay-later one with
+  the same seats; tickets already sent stop scanning until it is paid.
 
   Every confirmed booking is emailed if there is an address.
 * *Seat plan* — who is where; block or unblock seats; release accessible seats to

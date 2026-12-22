@@ -9,6 +9,8 @@ import {
 } from './_supabase.js';
 import { sendConfirmationFor } from './_confirmations.js';
 import { siteUrl } from './_show.js';
+import { findPayment } from './_sumup.js';
+import { isPayLater } from './_paylater.js';
 import { cleanSeats, describeSeats } from '../seating.js';
 import { ticketsFor } from './_tickets.js';
 
@@ -55,22 +57,22 @@ export default async function handler(req, res) {
         }
 
         /* ---- ask SumUp ---- */
-        const response = await fetch(
-            `https://api.sumup.com/v0.1/checkouts?checkout_reference=${encodeURIComponent(bookingRef)}`,
-            { headers: { Authorization: `Bearer ${SUMUP_API_KEY}` } }
-        );
-
-        if (!response.ok) {
-            console.error('SumUp verify error', response.status, await response.text());
+        let payment;
+        try {
+            payment = await findPayment(booking);
+        } catch (err) {
+            console.error('SumUp verify error', err.message);
             return res.status(502).json({ paid: false, error: 'Could not check the payment' });
         }
-
-        const checkouts = await response.json();
-        const paid = Array.isArray(checkouts) ? checkouts.find(c => c.status === 'PAID') : null;
+        const { paid } = payment;
 
         if (!paid) {
-            const status = Array.isArray(checkouts) && checkouts[0] ? checkouts[0].status : 'NOT_FOUND';
-            return res.status(200).json({ paid: false, status, booking: publicView(booking) });
+            return res.status(200).json({
+                paid: false,
+                status: payment.status,
+                payLater: isPayLater(booking),      // success.html offers the payment link again
+                booking: publicView(booking)
+            });
         }
 
         /* ---- guard against a mismatched amount ---- */

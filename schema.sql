@@ -51,7 +51,7 @@ create table if not exists public.bookings (
                           check (status in ('held', 'confirmed', 'cancelled', 'expired')),
     payment_status        text        not null default 'unpaid'
                           check (payment_status in ('unpaid', 'paid', 'cash', 'comp', 'refunded')),
-    payment_method        text,               -- 'sumup' | 'cash' | 'card_door' | 'comp'
+    payment_method        text,               -- 'sumup' | 'cash' | 'card_door' | 'comp' | 'pay_later'
 
     sumup_checkout_id     text,
     sumup_transaction_id  text,

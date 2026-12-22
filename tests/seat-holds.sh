@@ -201,6 +201,17 @@ check "and holds nothing" 0 "$(q "select count(*) from booking_seats where seat_
 q "$(hold_sql MM-CHD003 "array['L10']" ", p_child_quantity => 1")" >/dev/null
 check "a Child ticket needs no code" 1 "$(q "select child_quantity from bookings where booking_reference = 'MM-CHD003'")"
 
+echo "11c. pay later"
+q "$(hold_sql MM-PAY001 "array['P20','P21']" ", p_staff => true, p_hold_minutes => 60000, p_payment_method => 'pay_later'")" >/dev/null
+OUT=$(q "$(hold_sql MM-PAY002 "array['P20']" ", p_staff => true")" 2>&1 || true)
+check "a pay-later hold keeps its seats" "SEAT_TAKEN:P20" "$(grep -o 'SEAT_TAKEN:P20' <<<"$OUT")"
+q "select confirm_paid_booking('MM-PAY001', 'tx')" >/dev/null
+check "and is confirmed as an online payment, seats and all" "confirmed|paid|sumup|2" \
+      "$(q "select status || '|' || payment_status || '|' || payment_method || '|' || (select count(*) from booking_seats bs where bs.booking_id = b.id) from bookings b where booking_reference = 'MM-PAY001'")"
+q "update bookings set status = 'held', held_until = now() + interval '30 days', payment_status = 'unpaid', payment_method = 'pay_later' where booking_reference = 'MM-PAY001'"
+OUT=$(q "$(hold_sql MM-PAY003 "array['P21']" ", p_staff => true")" 2>&1 || true)
+check "a booking marked not paid keeps its seats" "SEAT_TAKEN:P21" "$(grep -o 'SEAT_TAKEN:P21' <<<"$OUT")"
+
 echo "12. door check-in"
 BID=$(q "select id from bookings where booking_reference = 'MM-STU007'")
 check "the first scan lets the ticket in" t "$(q "select first_scan from check_in_ticket('$BID', 1, $NIGHT, 'iPad 1')")"
