@@ -1162,8 +1162,9 @@ import { drawSeatPlan } from './seatplan.js';
     function renderOverview() {
         const s = cache.summary, t = s.totals;
 
-        // same measure as the night cards below: seats on sale that are taken, all nights together
-        const perfs = s.performances || [];
+        // same measure as the night cards below: seats on sale that are taken, over the nights
+        // in config.js only — the Wednesday matinee is not sold online, so it is left out
+        const perfs = (s.performances || []).filter(p => CONFIG.getPerformance(p.key));
         const onSale = perfs.reduce((sum, p) => sum + (p.sellable || 0), 0);
         const taken = perfs.reduce((sum, p) => sum + ((p.sellable || 0) - (p.free || 0)), 0);
         const soldPct = onSale ? Math.min(100, Math.round(taken / onSale * 100)) : null;
